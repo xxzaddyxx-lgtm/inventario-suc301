@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta content="#173b32" name="theme-color"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="SUC 301"/>
+<title>INVENTARIO SUC. 301 · LA PAZ</title>
+<link rel="manifest" href="./manifest.json"/>
+<link rel="icon" href="./icons/icon-192.png"/>
+<link rel="apple-touch-icon" href="./icons/icon-192.png"/>
+<link rel="stylesheet" href="./styles.css?v=9.1.0"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+<div class="menu-backdrop" id="menuBackdrop" onclick="closeSideMenu()"></div>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><strong>INVENTARIO</strong><small>SUC. 301 · LA PAZ</small></div>
+    <nav class="nav" id="nav">
+      <button type="button" class="active" data-page="dashboard">▦ &nbsp; DASHBOARD</button>
+      <button type="button" data-page="checklist">▤ &nbsp; CHECKLIST / EXHIBICIÓN</button>
+      <button type="button" data-page="warehouse">▣ &nbsp; BODEGA</button>
+      <button type="button" data-page="resupply">⇄ &nbsp; RESURTIDOS</button>
+      <button type="button" data-page="inventory">▥ &nbsp; INVENTARIOS</button>
+      <button type="button" data-page="reports">▧ &nbsp; REPORTES</button>
+      <button type="button" data-page="admin">⚙ &nbsp; ADMINISTRACIÓN</button>
+    </nav>
+    <div class="sidefoot" id="sideStorageInfo">INDEXEDDB OFFLINE ACTIVO<br/>RESPALDOS Y SINCRONIZACIÓN LOCAL.</div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div style="display:flex;align-items:center;gap:12px">
+        <button type="button" class="btn secondary mobilemenu" id="menuBtn">☰</button>
+        <h2 id="topTitle">DASHBOARD</h2>
+      </div>
+      <div class="user">
+        <span>● <strong id="userName">ADMINISTRADOR</strong> (<span id="userRoleBadge">ADMIN</span>)</span>
+        <button type="button" class="btn small secondary" id="logoutBtn" onclick="logoutSession()">CERRAR SESIÓN</button>
+      </div>
+    </header>
+    <div class="content" id="view"></div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="./config.js?v=9.1.0"></script>
+<script src="./catalog.js?v=9.1.0"></script>
+<script src="./sync.js?v=9.1.0"></script>
+<script src="./app.js?v=9.1.0"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Service worker no registrado:', e)));
+}
+</script>
+</body>
+</html>
