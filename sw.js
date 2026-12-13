@@ -2,8 +2,8 @@
  * · Interfaz y catálogo: se guardan al instalar y se actualizan en segundo plano.
  * · Librerías (Excel, PDF, OCR y sus modelos de idioma): se guardan la primera vez que se usan.
  * · La API de Apps Script nunca se guarda en caché: los datos van por la cola de sync.js. */
-const VERSION = 'suc301-9.2.0';
-const SHELL = ['./', './index.html', './styles.css?v=9.2.0', './config.js?v=9.2.0', './catalog.js?v=9.2.0', './sync.js?v=9.2.0', './app.js?v=9.2.0',
+const VERSION = 'suc301-10.1.1';
+const SHELL = ['./', './index.html', './styles.css?v=10.1.1', './config.js?v=10.1.1', './catalog.js?v=10.1.1', './sync.js?v=10.1.1', './app.js?v=10.1.1', './qrcode.js?v=10.1.1', './alpha.js?v=10.1.1',
   './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/logo-parisina.png', './icons/logo-parisina-blanco.png', './icons/fondo-la-paz.svg'];
 const CDN = ['https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'];

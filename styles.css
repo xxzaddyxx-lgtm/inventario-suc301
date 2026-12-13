@@ -186,3 +186,74 @@ body.login-mode #view{position:relative;min-height:calc(100dvh - 68px);backgroun
   .login-logo::before,.login-logo::after{width:46px}
   .login-place{right:16px;bottom:18px;font-size:17px}
 }
+
+/* ===================== ALPHA 1.1 · funciones nuevas (mismo diseño Parisina) ===================== */
+.alpha-tag{display:inline-block;margin:4px auto 0;padding:2px 9px;border-radius:999px;background:#fff;color:#c8102e;font-size:11px;font-weight:900;letter-spacing:.8px}
+.brand .alpha-tag{display:table;margin:6px auto 2px}
+.alpha-login-tag{text-align:center;margin:-2px 0 8px}
+.alpha-login-tag .alpha-tag{background:#c8102e;color:#fff}
+.alpha-new{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:#c8102e;color:#fff;font-size:10px;font-weight:900;vertical-align:middle}
+.alpha-card{border:2px dashed #e8b4b9}
+.alpha-card h4{margin:16px 0 6px}
+.alpha-warn{background:#fff3cd;border-color:#f2c160;color:#6b4e00}
+.alpha-scroll{max-height:340px;overflow:auto}
+.alpha-unknown td{color:#8a8a8a;background:#f4f4f4}
+.alpha-preview{margin-top:12px}
+.alpha-count{margin-top:14px;padding:12px;border-radius:12px;background:#fcf1f1}
+.alpha-count.open{background:#fff8e6;border:1px solid #f2c160}
+.alpha-quick{margin:12px 0;padding:12px;border-radius:12px;background:#fcf8f8;border:1px solid #f1d9db}
+.alpha-quick input{font-size:18px}
+.alpha-click{cursor:pointer}
+.alpha-bell-wrap{position:relative;display:inline-block;margin-left:4px}
+.alpha-bell{position:relative;border:0;background:#fbe0e2;color:#b5121b;width:38px;height:38px;border-radius:50%;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.alpha-bell.on{background:#c8102e;color:#fff}
+.alpha-bell-n{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#111;color:#fff;font-size:11px;font-weight:800;line-height:18px}
+.alpha-bell-panel{position:absolute;left:0;top:44px;z-index:80;width:320px;max-width:86vw;background:#fff;border:1px solid #eee1e2;border-radius:14px;box-shadow:0 14px 34px #0002;padding:12px;text-align:left}
+.alpha-bell-item{display:block;width:100%;text-align:left;margin-top:8px;padding:10px;border:0;border-radius:10px;background:#fcf1f1;color:#7a1d2b;font-weight:700;cursor:pointer}
+.alpha-today-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.alpha-today-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:170px;padding:9px 12px;border-radius:12px;border:2px solid #ddd;background:#fff;cursor:pointer;text-align:left}
+.alpha-today-item small{color:#776a6b}
+.alpha-today-item span{font-weight:800;font-size:12px}
+.alpha-today-item.red{border-color:#d93a3a;background:#fdeeee}
+.alpha-today-item.yellow{border-color:#e7b53b;background:#fff8e6}
+.alpha-today-item.green{border-color:#55b07c;background:#f0faf4}
+.alpha-tile-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.alpha-tile-tags .pill{font-size:10px;padding:2px 7px}
+.alpha-owner{display:block;width:100%;font-size:10px;color:#776a6b}
+.alpha-modal{position:fixed;inset:0;z-index:120;background:#2a0d1199;display:flex;align-items:flex-start;justify-content:center;padding:4vh 12px;overflow:auto}
+.alpha-modal.hide{display:none}
+.alpha-modal-box{width:min(940px,100%);max-width:100%;padding:20px 22px}
+.alpha-ficha-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.alpha-ficha-head h2{margin:2px 0 8px;color:#c8102e}
+.alpha-ficha-qr svg{border:1px solid #eee;border-radius:8px}
+.alpha-eval{margin-top:10px;background:#fcf8f8}
+.alpha-eval-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.alpha-stars{display:flex;gap:4px}
+.alpha-stars button{width:34px;height:34px;border-radius:8px;border:1px solid #e8cfd1;background:#fff;font-weight:800;cursor:pointer}
+.alpha-stars button.on{background:#c8102e;color:#fff;border-color:#c8102e}
+.alpha-eval-photo{max-width:220px;max-height:160px;margin-top:6px;border-radius:8px}
+.alpha-bring-group{margin-top:12px}
+.alpha-bring-group h4{margin:6px 0}
+.alpha-score{display:inline-block;min-width:44px;padding:4px 8px;border-radius:10px;background:#c8102e;color:#fff;font-weight:900;text-align:center}
+.alpha-score.big{font-size:34px;padding:10px 16px;border-radius:16px}
+.alpha-myscore{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.alpha-mini{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.alpha-mini .metric{font-size:24px}
+.ro-off{opacity:.45;cursor:not-allowed}
+#alphaPrint{display:none}
+@media print{
+  body.alpha-printing > *:not(#alphaPrint){display:none !important}
+  body.alpha-printing #alphaPrint{display:block}
+  .alpha-qr-label{text-align:center;padding:20px;font-family:Arial,sans-serif}
+  .alpha-qr-label h2{margin:10px 0 4px;font-size:26px}
+  .alpha-print-list{font-family:Arial,sans-serif;font-size:12px}
+  .alpha-print-list table{width:100%;border-collapse:collapse;margin-bottom:12px}
+  .alpha-print-list th,.alpha-print-list td{border:1px solid #999;padding:4px 6px;text-align:left}
+}
+@media (max-width:900px){
+  .alpha-bell{width:34px;height:34px}
+  .alpha-bell-panel{position:fixed;left:12px;right:12px;top:64px;width:auto}
+  .alpha-ficha-head{flex-direction:column-reverse}
+  .alpha-today-item{min-width:calc(50% - 8px)}
+  .alpha-modal-box{padding:14px}
+}

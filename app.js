@@ -1565,7 +1565,9 @@ function reports() {
     ['resupply', `RESURTIDOS PEND. (${pendingOrders.length})`],
     ['intelisis', `DIF. VS INTELISIS (${intelisisDiffs.filter(x => x.diff !== 0).length})`],
     ['activity', `ACTIVIDAD USUARIOS (${db.moves.length})`],
-    ['kardex', `KARDEX (SERVIDOR)`]
+    ['kardex', `KARDEX (SERVIDOR)`],
+    ['nomove', `SIN MOVIMIENTO`],
+    ['scores', `PUNTAJES DE ORDEN`]
   ];
 
   let tabContent = '';
@@ -1597,6 +1599,10 @@ function reports() {
         <td><input type="number" min="0" step="1" value="${p.intQty}" style="width:75px;padding:5px" onchange="setIntelisisQty('${esc(p.sku)}',this.value)"></td>
         <td><span class="pill ${p.diff === 0 ? 'green' : (p.diff < 0 ? 'red' : 'yellow')}">${p.diff > 0 ? '+' + p.diff : p.diff}</span></td>
       </tr>`).join('')}</tbody></table></div>`;
+  } else if (reportTab === 'nomove') {
+    tabContent = window.Alpha ? Alpha.noMovementTab() : '';
+  } else if (reportTab === 'scores') {
+    tabContent = window.Alpha ? Alpha.scoresTab() : '';
   } else if (reportTab === 'kardex') {
     tabContent = `<div class="notice">KARDEX CENTRAL EN GOOGLE SHEETS: CADA CAMBIO DE EXISTENCIA CON USUARIO, FECHA, UBICACIÓN, EXISTENCIA ANTERIOR Y POSTERIOR. REQUIERE CONEXIÓN. FILTRA POR SKU CON EL BUSCADOR.</div>
       <div class="actions" style="margin-bottom:12px"><button type="button" class="btn secondary small" onclick="loadKardex()">${kardexLoading ? 'CARGANDO…' : 'ACTUALIZAR KARDEX'}</button></div>
@@ -1635,7 +1641,7 @@ function setReportFilter(key, val) {
   if (key === 'dept') reportFilters.lot = '';
   render();
 }
-function setReportTab(t) { reportTab = t; render(); if (t === 'kardex' && !kardexRows.length && !kardexLoading) loadKardex(); }
+function setReportTab(t) { reportTab = t; render(); if (t === 'kardex' && !kardexRows.length && !kardexLoading) loadKardex(); if (window.Alpha) Alpha.onReportTab(t); }
 let kardexRows = [];
 let kardexLoading = false;
 async function loadKardex() {
@@ -1972,7 +1978,7 @@ function admin() {
             <div class="field"><label>USUARIO (LOGIN)</label><input id="uUsername" placeholder="EJ. OPERADOR1"></div>
             <div class="field"><label>NOMBRE COMPLETO</label><input id="uFullName" placeholder="EJ. CARLOS PÉREZ"></div>
             <div class="field"><label>CONTRASEÑA TEMPORAL (VACÍO = NO CAMBIAR)</label><input id="uPassword" type="password" autocomplete="new-password" placeholder="EL USUARIO LA CAMBIARÁ AL ENTRAR"></div>
-            <div class="field"><label>ROL</label><select id="uRole"><option value="EMPLEADO">EMPLEADO</option><option value="ADMIN">ADMINISTRADOR</option></select></div>
+            <div class="field"><label>ROL</label><select id="uRole"><option value="EMPLEADO">EMPLEADO</option><option value="SUPERVISOR">SUPERVISOR (SOLO CONSULTA)</option><option value="ADMIN">ADMINISTRADOR</option></select></div>
           </div>
           <label style="font-size:12px;font-weight:700;color:#46554e">PERMISOS POR MÓDULO:</label>
           <div class="perm-grid">${ALL_MODULES.map(m => `<label class="perm-item"><input type="checkbox" class="u-perm-chk" value="${m}" checked> ${up(m)}</label>`).join('')}</div>
@@ -2216,8 +2222,9 @@ async function saveUserAccount() {
   const username = up(document.getElementById('uUsername').value);
   const fullName = up(document.getElementById('uFullName').value || username);
   const password = document.getElementById('uPassword').value.trim();
-  const role = up(document.getElementById('uRole').value) === 'ADMIN' ? 'ADMIN' : 'EMPLEADO';
-  const permissions = Array.from(document.querySelectorAll('.u-perm-chk:checked')).map(el => el.value);
+  const roleSel = up(document.getElementById('uRole').value);
+  const role = ['ADMIN', 'SUPERVISOR'].includes(roleSel) ? roleSel : 'EMPLEADO';
+  const permissions = role === 'SUPERVISOR' ? ['dashboard'] : Array.from(document.querySelectorAll('.u-perm-chk:checked')).map(el => el.value);
   if (!username) return toast('ESCRIBE EL NOMBRE DE USUARIO.');
   if (!permissions.length) return toast('SELECCIONA AL MENOS UN MÓDULO.');
   try {
