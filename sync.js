@@ -155,23 +155,38 @@ const Sync = (() => {
   }
 
   /* ------------------------------------- API HTTP ------------------------------------- */
+  /** Versión dentro de Apps Script: usa google.script.run (misma API, mismas validaciones). */
+  const GSR = CFG.APPS_SCRIPT && window.google && google.script && google.script.run ? google.script.run : null;
+  function viaScriptRun(bodyText) {
+    return new Promise((resolve, reject) => {
+      google.script.run
+        .withSuccessHandler(txt => resolve(txt))
+        .withFailureHandler(() => reject({ code: 'NETWORK', message: 'SIN CONEXIÓN CON EL SERVIDOR.' }))
+        .apiCall(bodyText);
+    });
+  }
+
   async function api(action, payload, opts) {
     opts = opts || {};
-    if (!API) throw { code: 'CONFIG', message: 'FALTA CONFIGURAR LA URL DEL SERVIDOR EN config.js.' };
-    let res;
-    try {
-      res = await fetch(API, {
-        method: 'POST', redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action, token: opts.noAuth ? undefined : session && session.token, payload: payload || {}, ua: navigator.userAgent.slice(0, 160) })
-      });
-    } catch (e) {
-      setOnline(false);
-      throw { code: 'NETWORK', message: 'SIN CONEXIÓN CON EL SERVIDOR.' };
-    }
-    setOnline(true);
+    if (!API && !GSR) throw { code: 'CONFIG', message: 'FALTA CONFIGURAR LA URL DEL SERVIDOR EN config.js.' };
+    const bodyText = JSON.stringify({ action, token: opts.noAuth ? undefined : session && session.token, payload: payload || {}, ua: navigator.userAgent.slice(0, 160) });
     let json = null;
-    try { json = await res.json(); } catch (e) { throw { code: 'NETWORK', message: 'RESPUESTA INVÁLIDA DEL SERVIDOR.' }; }
+    if (GSR) {
+      let txt;
+      try { txt = await viaScriptRun(bodyText); } catch (e) { setOnline(false); throw e; }
+      setOnline(true);
+      try { json = JSON.parse(txt); } catch (e) { throw { code: 'NETWORK', message: 'RESPUESTA INVÁLIDA DEL SERVIDOR.' }; }
+    } else {
+      let res;
+      try {
+        res = await fetch(API, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: bodyText });
+      } catch (e) {
+        setOnline(false);
+        throw { code: 'NETWORK', message: 'SIN CONEXIÓN CON EL SERVIDOR.' };
+      }
+      setOnline(true);
+      try { json = await res.json(); } catch (e) { throw { code: 'NETWORK', message: 'RESPUESTA INVÁLIDA DEL SERVIDOR.' }; }
+    }
     if (!json || !json.ok) {
       const err = { code: (json && json.code) || 'ERROR', message: (json && json.message) || 'ERROR DEL SERVIDOR.' };
       if (err.code === 'AUTH' && !opts.noAuth) onAuthLost(err.message);
@@ -543,7 +558,7 @@ const Sync = (() => {
     hasSession: () => !!session,
     isReady: () => ready,
     needsFirstSync: () => !!session && base.rev === 0,
-    status: () => Object.assign({ pendingBatch: !!pending, syncing, rev: base.rev, apiConfigured: !!API }, status),
+    status: () => Object.assign({ pendingBatch: !!pending, syncing, rev: base.rev, apiConfigured: !!API || !!GSR, appsScript: !!GSR }, status),
     hasPendingWork: () => !!pending || status.pendingCount > 0,
     _debug: { toRecords, diff, get base() { return base; } }
   };

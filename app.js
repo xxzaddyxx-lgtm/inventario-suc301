@@ -684,19 +684,21 @@ async function logoutSession() {
 
 function loginView() {
   const st = Sync.status();
-  return `<div class="login-wall card">
-    <h2 style="margin-top:0">INICIO DE SESIÓN · SUC. 301</h2>
+  return `<div class="login-wall card login-parisina">
+    <div class="login-logo" role="img" aria-label="PARISINA"></div>
+    <h2>INICIO DE SESIÓN · SUC. 301</h2>
     <div class="sub">INGRESA CON TU USUARIO Y CONTRASEÑA PARA REGISTRAR TRAZABILIDAD.</div>
     ${st.apiConfigured ? '' : '<div class="notice" style="margin-top:12px">FALTA CONFIGURAR LA URL DEL SERVIDOR EN CONFIG.JS.</div>'}
     <form onsubmit="event.preventDefault();submitLogin()">
       <div class="field"><label>USUARIO</label><input id="loginUser" autocomplete="username" autocapitalize="characters" placeholder="EJ. ADMIN O AUXILIAR" required></div>
       <div class="field"><label>CONTRASEÑA</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="INGRESA TU CONTRASEÑA" required></div>
-      <div class="actions">
+      <div class="login-actions">
         <button type="submit" class="btn" id="loginBtn">ENTRAR AL SISTEMA</button>
         <button type="button" class="btn secondary" onclick="recoverPassword()">RECUPERAR CONTRASEÑA</button>
       </div>
     </form>
-  </div>`;
+  </div>
+  <div class="login-place"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>LA PAZ, BCS</div>`;
 }
 
 async function submitLogin() {
@@ -723,8 +725,9 @@ function recoverPassword() {
 }
 
 function changePasswordView() {
-  return `<div class="login-wall card">
-    <h2 style="margin-top:0">ACTUALIZA TU CONTRASEÑA</h2>
+  return `<div class="login-wall card login-parisina">
+    <div class="login-logo" role="img" aria-label="PARISINA"></div>
+    <h2>ACTUALIZA TU CONTRASEÑA</h2>
     <div class="sub">${esc(up(db.user))}: POR SEGURIDAD DEBES DEFINIR UNA CONTRASEÑA PERSONAL ANTES DE CONTINUAR.</div>
     <form onsubmit="event.preventDefault();submitPasswordChange()">
       <div class="field"><label>CONTRASEÑA ACTUAL O TEMPORAL</label><input id="pwActual" type="password" autocomplete="current-password" required></div>
@@ -744,8 +747,9 @@ async function submitPasswordChange() {
 
 function firstSyncView() {
   const st = Sync.status();
-  return `<div class="login-wall card">
-    <h2 style="margin-top:0">PRIMERA SINCRONIZACIÓN</h2>
+  return `<div class="login-wall card login-parisina">
+    <div class="login-logo" role="img" aria-label="PARISINA"></div>
+    <h2>PRIMERA SINCRONIZACIÓN</h2>
     <div class="sub">DESCARGANDO CATÁLOGO, LOTES, LAYOUTS E HISTORIAL DESDE GOOGLE SHEETS PARA TRABAJAR TAMBIÉN SIN CONEXIÓN.</div>
     <div class="notice" style="margin-top:14px">${esc(st.error || (st.online ? 'SINCRONIZANDO… ESTO PUEDE TARDAR UNOS SEGUNDOS.' : 'SIN CONEXIÓN: CONÉCTATE A INTERNET PARA LA PRIMERA CARGA DE ESTE DISPOSITIVO.'))}</div>
     <div class="actions"><button type="button" class="btn" onclick="Sync.syncNow()">REINTENTAR</button><button type="button" class="btn secondary" onclick="logoutSession()">CERRAR SESIÓN</button></div>
@@ -773,9 +777,10 @@ function render() {
 
   updateSideStorageInfo();
 
-  if (db.loggedOut || !Sync.hasSession()) { db.loggedOut = true; document.getElementById('view').innerHTML = loginView(); return; }
-  if (Sync.currentUser()?.mustChange) { document.getElementById('topTitle').textContent = 'ACCESO AL SISTEMA'; document.getElementById('view').innerHTML = changePasswordView(); return; }
-  if (Sync.needsFirstSync()) { document.getElementById('view').innerHTML = firstSyncView(); return; }
+  document.body.classList.remove('login-mode');
+  if (db.loggedOut || !Sync.hasSession()) { db.loggedOut = true; document.body.classList.add('login-mode'); document.getElementById('view').innerHTML = loginView(); return; }
+  if (Sync.currentUser()?.mustChange) { document.body.classList.add('login-mode'); document.getElementById('topTitle').textContent = 'ACCESO AL SISTEMA'; document.getElementById('view').innerHTML = changePasswordView(); return; }
+  if (Sync.needsFirstSync()) { document.body.classList.add('login-mode'); document.getElementById('view').innerHTML = firstSyncView(); return; }
   if (!hasModulePermission(page)) page = u?.permissions?.[0] || 'dashboard';
   document.getElementById('view').innerHTML = (views[page] || dashboard)();
   if (page === 'checklist') {

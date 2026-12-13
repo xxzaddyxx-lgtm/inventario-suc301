@@ -1,13 +1,13 @@
-/* ESTILOS ORIGINALES · INVENTARIO SUC. 301 V8 (sin modificar) */
+/* ESTILOS ORIGINALES · INVENTARIO SUC. 301 V8 (colores de marca adaptados a Parisina) */
 :root{
-  --green:#173b32;
-  --green2:#245447;
-  --accent:#245447;
-  --bg:#f3f6f4;
+  --green:#b5121b;
+  --green2:#c8102e;
+  --accent:#c8102e;
+  --bg:#f8f4f4;
   --card:#fff;
   --ink:#1d2925;
-  --muted:#687771;
-  --line:#e1e9e4;
+  --muted:#776a6b;
+  --line:#eee1e2;
   --red:#c84d4d;
   --yellow:#d79b24;
   --blue:#3976a8;
@@ -25,11 +25,11 @@ button{cursor:pointer}
 }
 .brand{padding:4px 10px 18px;border-bottom:1px solid #ffffff25}
 .brand strong{display:block;font-size:19px}
-.brand small{color:#c7d8d0}
+.brand small{color:#f6d6d8}
 .nav{display:grid;gap:5px;overflow-y:auto;padding-right:2px}
-.nav button{border:0;background:transparent;color:#dce8e2;text-align:left;padding:12px;border-radius:10px;font-weight:600}
+.nav button{border:0;background:transparent;color:#fbe3e4;text-align:left;padding:12px;border-radius:10px;font-weight:600}
 .nav button.active,.nav button:hover{background:#ffffff1c;color:#fff}
-.sidefoot{margin-top:auto;color:#c7d8d0;font-size:12px;padding:10px;line-height:1.45}
+.sidefoot{margin-top:auto;color:#f6d6d8;font-size:12px;padding:10px;line-height:1.45}
 .main{min-width:0;min-height:100vh;overflow-y:auto}
 .topbar{height:68px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 28px;position:sticky;top:0;z-index:3}
 .topbar h2{font-size:17px;margin:0}
@@ -49,23 +49,23 @@ button{cursor:pointer}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .divider{height:1px;background:var(--line);margin:14px 0}
 .btn{border:0;border-radius:9px;padding:10px 14px;background:var(--green);color:#fff;font-weight:700}
-.btn.secondary{background:#e8efeb;color:var(--green)}
+.btn.secondary{background:#f9e7e8;color:var(--green)}
 .btn.danger{background:#fbeaea;color:#a33232}
 .btn.small{padding:7px 10px;font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .field{display:grid;gap:6px;margin:10px 0}
-.field label{font-size:13px;font-weight:700;color:#46554e}
-.field input,.field select,.field textarea{border:1px solid #d7e1da;border-radius:8px;padding:10px;background:#fff;min-width:0;width:100%}
+.field label{font-size:13px;font-weight:700;color:#564748}
+.field input,.field select,.field textarea{border:1px solid #ecd9da;border-radius:8px;padding:10px;background:#fff;min-width:0;width:100%}
 .field textarea{min-height:70px}
 .formrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .filterbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:14px}
 .tablewrap{max-height:380px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;background:#fff}
-.scrollbox{max-height:270px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:#fafcfb}
+.scrollbox{max-height:270px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:#fdfbfb}
 table{border-collapse:collapse;width:100%;font-size:13px;min-width:650px}
 th,td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line)}
-th{background:#f7faf8;color:#53635b;font-size:12px;position:sticky;top:0;z-index:1}
+th{background:#fcf8f8;color:#605455;font-size:12px;position:sticky;top:0;z-index:1}
 tr:last-child td{border-bottom:0}
-.pill{display:inline-block;border-radius:99px;padding:4px 8px;font-size:11px;font-weight:700;background:#edf2ef;color:#476055}
+.pill{display:inline-block;border-radius:99px;padding:4px 8px;font-size:11px;font-weight:700;background:#f6eeee;color:#6d4b4e}
 .pill.red{background:#fdeaea;color:#ad3535}
 .pill.yellow{background:#fff4d9;color:#8d6414}
 .pill.green{background:#e4f4e9;color:#247342}
@@ -75,16 +75,16 @@ tr:last-child td{border-bottom:0}
 .mobilemenu{display:none}
 .menu-backdrop{display:none}
 .footnote{font-size:12px;color:var(--muted);margin-top:12px}
-.toast{position:fixed;bottom:20px;right:20px;background:#203c32;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow);display:none;z-index:30}
+.toast{position:fixed;bottom:20px;right:20px;background:#9b0f19;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow);display:none;z-index:30}
 .hide{display:none!important}
 .perm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px;margin:8px 0}
-.perm-item{display:flex;align-items:center;gap:6px;font-size:12px;background:#f6f9f7;padding:6px 8px;border-radius:7px;border:1px solid var(--line)}
+.perm-item{display:flex;align-items:center;gap:6px;font-size:12px;background:#fbf7f7;padding:6px 8px;border-radius:7px;border:1px solid var(--line)}
 .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .tab-btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 12px;border-radius:8px;font-weight:700;font-size:12px}
 .tab-btn.active{background:var(--green);color:#fff;border-color:var(--green)}
 .login-wall{max-width:460px;margin:40px auto}
-.ocr-box{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fafcfb}
-.ocr-box input{padding:6px 8px;border:1px solid #cbd8d0;border-radius:6px;width:100%}
+.ocr-box{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fdfbfb}
+.ocr-box input{padding:6px 8px;border:1px solid #e8cfd1;border-radius:6px;width:100%}
 
 @media(max-width:900px){
   .menu-backdrop.show{display:block;position:fixed;inset:0;background:#0008;z-index:19}
@@ -111,12 +111,12 @@ tr:last-child td{border-bottom:0}
 .navtile{border:1px solid var(--line);background:#fff;border-radius:12px;padding:14px;text-align:left;cursor:pointer;min-height:76px}
 .navtile strong{display:block;font-size:14px}
 .navtile small{display:block;color:var(--muted);margin-top:5px}
-.navtile.active{border:2px solid var(--accent);background:#f0f7f3}
+.navtile.active{border:2px solid var(--accent);background:#fcf1f1}
 .breadcrumb{display:flex;gap:7px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:8px 0 14px}
 
 .layout-frame{
   position:relative;width:100%;max-width:680px;aspect-ratio:4/3;margin:12px auto;
-  border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#eef2ef;
+  border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f5eeee;
   user-select:none;touch-action:none
 }
 .layout-media-layer{position:absolute;inset:0;overflow:hidden;z-index:1;pointer-events:none}
@@ -124,12 +124,12 @@ tr:last-child td{border-bottom:0}
 .layout-pins-layer{position:absolute;inset:0;z-index:2;pointer-events:none}
 .layout-auto-pin{
   position:absolute;transform:translate(-50%,-50%);
-  border:2px solid #fff;background:#245447;color:#fff;border-radius:50%;
+  border:2px solid #fff;background:#c8102e;color:#fff;border-radius:50%;
   min-width:34px;height:34px;padding:0 6px;font-weight:800;font-size:12px;
   box-shadow:0 2px 7px #0006;pointer-events:auto;
   display:inline-flex;align-items:center;justify-content:center;gap:3px
 }
-.layout-auto-pin.selected{outline:3px solid #d79b24;background:#173b32}
+.layout-auto-pin.selected{outline:3px solid #d79b24;background:#b5121b}
 .layout-auto-pin small{font-size:10px;opacity:.9}
 
 .editor-crop-box{position:absolute;border:2px dashed #d79b24;background:#d79b241a;z-index:3;pointer-events:none}
@@ -137,10 +137,10 @@ tr:last-child td{border-bottom:0}
 .editor-sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
 
 .position-controls{display:flex;align-items:center;gap:5px;min-width:150px}
-.stock-ref{font-size:12px;color:#52635a;white-space:nowrap}
-.stock-ref strong{display:block;font-size:14px;color:#203c32}
-.position-controls button{border:1px solid #cbd8d0;background:#f5f8f6;border-radius:7px;padding:5px 10px;font-weight:800}
-.position-controls input{width:62px;padding:6px;border:1px solid #cbd8d0;border-radius:7px;text-align:center}
+.stock-ref{font-size:12px;color:#5f5354;white-space:nowrap}
+.stock-ref strong{display:block;font-size:14px;color:#9b0f19}
+.position-controls button{border:1px solid #e8cfd1;background:#faf6f6;border-radius:7px;padding:5px 10px;font-weight:800}
+.position-controls input{width:62px;padding:6px;border:1px solid #e8cfd1;border-radius:7px;text-align:center}
 
 @media(max-width:480px){
   .dept-grid,.lot-grid,.layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -159,4 +159,30 @@ tr:last-child td{border-bottom:0}
 .mono-cell{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;word-break:break-all;max-width:220px}
 .login-wall form{margin:0}
 .btn:disabled{opacity:.6;cursor:not-allowed}
-.net-pill{white-space:nowrap}
+.net-pill{white-space:nowrap;position:fixed;top:74px;left:50%;transform:translateX(-50%);z-index:60;box-shadow:0 4px 14px #0002}
+
+/* ===================== IDENTIDAD PARISINA · SUC. 301 LA PAZ ===================== */
+.sidebar{background:linear-gradient(180deg,#c8102e 0%,#b5121b 55%,#9b0f19 100%)}
+.brand{text-align:center}
+.brand-logo{width:160px;height:82px;margin:2px auto 14px;background:url(./icons/logo-parisina-blanco.png) center/contain no-repeat}
+.topbar h1,.topbar h2,#topTitle{color:#c8102e}
+body.login-mode #view{position:relative;min-height:calc(100dvh - 68px);background:url(./icons/fondo-la-paz.svg) center bottom/cover no-repeat;padding-top:56px;padding-bottom:120px}
+.login-parisina{position:relative;max-width:500px;margin:0 auto;background:#ffffffeb;backdrop-filter:blur(3px);border:1px solid #f1d9db;border-radius:26px;box-shadow:0 24px 60px #7a1d2b33;padding:26px 44px 32px}
+.login-parisina h2{margin:4px 0 6px;text-align:center;font-size:24px;letter-spacing:.2px}
+.login-parisina .sub{text-align:left;margin:0 0 14px}
+.login-logo{width:220px;height:116px;margin:-4px auto 4px;background:url(./icons/logo-parisina.png) center/contain no-repeat;position:relative}
+.login-logo::before,.login-logo::after{content:'';position:absolute;top:58%;width:120px;height:3px;border-radius:3px;background:#c8102e}
+.login-logo::before{right:100%;transform:rotate(-4deg)}
+.login-logo::after{left:100%;transform:rotate(4deg)}
+.login-parisina .field input{border-radius:10px}
+.login-actions{display:grid;gap:12px;margin-top:16px}
+.login-actions .btn{width:100%;justify-content:center;padding:13px;font-size:16px;border-radius:12px}
+.login-actions .btn.secondary{background:#fbe0e2;color:#b5121b;border:0}
+.login-place{position:absolute;right:28px;bottom:26px;display:flex;align-items:center;gap:6px;color:#fff;font-weight:800;font-size:22px;letter-spacing:.3px;text-shadow:0 2px 8px #0004}
+@media (max-width:900px){
+  body.login-mode #view{padding:28px 14px 110px}
+  .login-parisina{padding:20px 20px 26px}
+  .login-logo{width:180px;height:96px}
+  .login-logo::before,.login-logo::after{width:46px}
+  .login-place{right:16px;bottom:18px;font-size:17px}
+}

@@ -1,5 +1,5 @@
 {
-  "name": "INVENTARIO SUC. 301 · LA PAZ",
+  "name": "INVENTARIO SUC. 301 · PARISINA LA PAZ",
   "short_name": "SUC 301",
   "description": "Inventario, exhibición, bodega, resurtidos y reportes de la sucursal 301.",
   "lang": "es",
@@ -7,8 +7,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f3f6f4",
-  "theme_color": "#173b32",
+  "background_color": "#f8f4f4",
+  "theme_color": "#c8102e",
   "icons": [
     {
       "src": "./icons/icon-192.png",
