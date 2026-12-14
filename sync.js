@@ -93,6 +93,7 @@ const Sync = (() => {
   let app = null;                 // { get, set, render, mergeImportedData, toast }
   let session = loadSession();    // { token, user, expiresAt }
   let base = { rev: 0, recs: emptyRecs() };
+  let blankFn = null;
   let pending = null;             // lote en vuelo persistido
   let ready = false;
   let syncing = false;
@@ -499,7 +500,10 @@ const Sync = (() => {
   function bootState(mergeImportedData, blank) {
     try {
       const raw = JSON.parse(localStorage.getItem(LS_STATE) || 'null');
+      blankFn = blank;
       if (raw && raw.db && Array.isArray(raw.db.products) && raw.db.products.length) return mergeImportedData(raw.db);
+      // [ALPHA 1.2] catálogo vacío a propósito (BORRAR CATÁLOGO): no cargar el catálogo embebido
+      if (raw && raw.db && Array.isArray(raw.db.products) && Array.isArray(raw.db.lots)) return Object.assign(blank(), raw.db);
     } catch (e) { /* estado vacío */ }
     return blank();
   }
@@ -514,12 +518,15 @@ const Sync = (() => {
     if (p) pending = p;
     let lsAt = '';
     try { lsAt = (JSON.parse(localStorage.getItem(LS_STATE) || 'null') || {}).savedAt || ''; } catch (e) { lsAt = ''; }
-    if (st && st.db && st.savedAt > lsAt && Array.isArray(st.db.products) && st.db.products.length) {
-      const merged = app.mergeImportedData(st.db);
+    if (st && st.db && st.savedAt > lsAt && Array.isArray(st.db.products) && (st.db.products.length || Array.isArray(st.db.lots))) {
+      const merged = st.db.products.length ? app.mergeImportedData(st.db) : Object.assign(blankFn ? blankFn() : {}, st.db);
       merged.loggedOut = !session;
       app.set(merged);
       if (session) applySessionToDb(merged);
     }
+    // [ALPHA 1.2] si el estado local quedó vacío pero hay datos del servidor, se reconstruye desde ellos
+    // (evita que un estado vacío se tome como "el usuario borró todo").
+    { const cur = app.get(); if (base.rev > 0 && !(cur.products || []).length && !(cur.lots || []).length) { const d = fromRecords(clone(base.recs), cur); app.mergeRules(d); } }
     status.firstSyncDone = base.rev > 0;
     ready = true;
     try { status.pendingCount = base.rev ? diff(base.recs, toRecords(app.get())).length : 0; } catch (e) { status.pendingCount = 0; }

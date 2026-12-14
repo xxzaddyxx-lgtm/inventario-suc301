@@ -257,3 +257,12 @@ body.login-mode #view{position:relative;min-height:calc(100dvh - 68px);backgroun
   .alpha-today-item{min-width:calc(50% - 8px)}
   .alpha-modal-box{padding:14px}
 }
+
+.alpha-dup{margin-top:10px;background:#fcf8f8}
+
+.alpha-mueble-lots{margin-top:14px}
+.alpha-lot-chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.alpha-lot-chip{padding:8px 12px;border-radius:999px;background:#fcf1f1;border:1px solid #f1d9db;color:#7a1d2b;font-size:12px}
+.alpha-src{color:#7a1d2b;font-weight:700;font-size:10px}
+.alpha-sync{border-left:4px solid #c8102e}
+.alpha-nolay{margin-top:12px;color:#776a6b;font-size:12px}.alpha-nolay summary{cursor:pointer;font-weight:700}

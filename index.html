@@ -10,7 +10,7 @@
 <link rel="manifest" href="./manifest.json"/>
 <link rel="icon" href="./icons/icon-192.png"/>
 <link rel="apple-touch-icon" href="./icons/icon-192.png"/>
-<link rel="stylesheet" href="./styles.css?v=10.1.1"/>
+<link rel="stylesheet" href="./styles.css?v=10.1.2"/>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -19,7 +19,7 @@
 <div class="menu-backdrop" id="menuBackdrop" onclick="closeSideMenu()"></div>
 <div class="app">
   <aside class="sidebar" id="sidebar">
-    <div class="brand"><div class="brand-logo" role="img" aria-label="PARISINA"></div><strong>INVENTARIO</strong><span class="alpha-tag">ALPHA 1.1</span><small>SUC. 301 · LA PAZ</small></div>
+    <div class="brand"><div class="brand-logo" role="img" aria-label="PARISINA"></div><strong>INVENTARIO</strong><span class="alpha-tag">ALPHA 1.2</span><small>SUC. 301 · LA PAZ</small></div>
     <nav class="nav" id="nav">
       <button type="button" class="active" data-page="dashboard">▦ &nbsp; DASHBOARD</button>
       <button type="button" data-page="checklist">▤ &nbsp; CHECKLIST / EXHIBICIÓN</button>
@@ -47,12 +47,12 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./config.js?v=10.1.1"></script>
-<script src="./catalog.js?v=10.1.1"></script>
-<script src="./sync.js?v=10.1.1"></script>
-<script src="./app.js?v=10.1.1"></script>
-<script src="./qrcode.js?v=10.1.1"></script>
-<script src="./alpha.js?v=10.1.1"></script>
+<script src="./config.js?v=10.1.2"></script>
+<script src="./catalog.js?v=10.1.2"></script>
+<script src="./sync.js?v=10.1.2"></script>
+<script src="./app.js?v=10.1.2"></script>
+<script src="./qrcode.js?v=10.1.2"></script>
+<script src="./alpha.js?v=10.1.2"></script>
 <script>
 if ('serviceWorker' in navigator && !(window.SUC301_CONFIG || {}).APPS_SCRIPT) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('Service worker no registrado:', e)));

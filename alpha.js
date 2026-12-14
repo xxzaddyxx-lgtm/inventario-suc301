@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -36,11 +36,12 @@ const AlphaCore = (function () {
   /* ------------------------------------ muebles ------------------------------------ */
   /** Todos los muebles (layouts) de lotes activos: [{ id, name, lotId, lotName, dept, owner, ownerName, items }]. */
   function muebles(lots) {
-    const out = [];
+    const out = [], seen = {};
     (lots || []).forEach(l => {
       if (!l || l.active === false) return;
       (l.layouts || []).forEach(ly => {
-        if (!ly || !ly.id) return;
+        if (!ly || !ly.id || seen[ly.id]) return;   // un mueble compartido se cuenta una sola vez
+        seen[ly.id] = true;
         out.push({ id: String(ly.id), name: U(ly.name), lotId: l.id, lotName: U(l.name), dept: U(l.dept), owner: ly.owner ? String(ly.owner) : '',
           ownerName: U(ly.ownerName || ''), items: Array.isArray(ly.items) ? ly.items : [] });
       });
@@ -208,7 +209,35 @@ const AlphaCore = (function () {
     return (parsed.date || '') + '|' + parsed.rows.map(r => r.sku + ':' + r.qty).sort().join(';');
   }
 
-  return { DEFAULTS, MOTIVES, CRITERIA, config, minOf, maxOf, target, light, muebles, lastCounts, daysSince, staleLevel, toBring, bySku,
+  /* ------------------------------ ceros iniciales (ALPHA 1.2) ------------------------------ */
+  // Excel guarda como número los códigos que solo tienen dígitos y les quita el 0 inicial
+  // (0111000054064 → 111000054064). Se comparan los códigos sin ceros a la izquierda.
+  const zeroKey = s => U(s).replace(/^0+/, '');
+  function skuIndex(products) {
+    const exact = {}, z = {};
+    (products || []).forEach(p => {
+      if (!p || !p.sku) return;
+      const k = U(p.sku);
+      exact[k] = p;
+      (z[zeroKey(k)] = z[zeroKey(k)] || []).push(p);
+    });
+    return { exact, z };
+  }
+  /** { sku } si existe tal cual; { sku, from, corrected } si solo cambia por ceros iniciales;
+   *  { sku: null, ambiguous: [...] } si hay varios posibles; { sku: null } si no existe. */
+  function resolveSku(code, idx) {
+    const c = U(code);
+    if (!c) return { sku: null };
+    if (idx.exact[c]) return { sku: c };
+    let list = idx.z[zeroKey(c)] || [];
+    const active = list.filter(p => p.active !== false);
+    if (active.length) list = active;
+    if (list.length === 1) return { sku: U(list[0].sku), from: c, corrected: true };
+    if (list.length > 1) return { sku: null, ambiguous: list.map(p => U(p.sku)) };
+    return { sku: null };
+  }
+
+  return { DEFAULTS, MOTIVES, zeroKey, skuIndex, resolveSku, CRITERIA, config, minOf, maxOf, target, light, muebles, lastCounts, daysSince, staleLevel, toBring, bySku,
     weekOf, addDays, ymd, evalPct, scores, pendingEvaluations, parseWarehouseRows, normDate, canonical };
 })();
 
@@ -221,7 +250,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.1';
+  const LABEL = 'ALPHA 1.2';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -609,15 +638,18 @@ const Alpha = (function () {
     const imp = st.imp;
     if (!imp) return '';
     const P = C.bySku(db.products);
-    const known = imp.parsed.rows.filter(r => P[r.sku]), unk = imp.parsed.rows.filter(r => !P[r.sku]);
+    const idx = C.skuIndex(db.products);
+    const rows = imp.parsed.rows.map(r => { const res = C.resolveSku(r.sku, idx); return Object.assign({}, r, { to: res.sku, fixed: res.corrected, amb: res.ambiguous }); });
+    const known = rows.filter(r => r.to), unk = rows.filter(r => !r.to);
+    const fixedN = rows.filter(r => r.fixed).length;
     const pieces = known.reduce((a, r) => a + r.qty, 0);
     const isCount = imp.target === 'count';
     return `<div class="alpha-preview">
       <div class="notice">ARCHIVO <strong>${esc(imp.fileName)}</strong> · ${imp.parsed.lines} RENGLONES · ${imp.parsed.rows.length} CÓDIGOS · VENDEDOR <strong>${esc(imp.parsed.vendor || '—')}</strong> · FECHA <strong>${esc(imp.parsed.date || '—')}</strong>
-        <br>${isCount ? 'SE AGREGA AL CONTEO GENERAL ABIERTO' : `SE SUMAN <strong>${pieces}</strong> PIEZAS A BODEGA EN ${known.length} ARTÍCULOS`}${unk.length ? ` · <strong>${unk.length}</strong> CÓDIGO(S) NO ESTÁN EN EL CATÁLOGO (EN GRIS)` : ''}.</div>
+        <br>${isCount ? 'SE AGREGA AL CONTEO GENERAL ABIERTO' : `SE SUMAN <strong>${pieces}</strong> PIEZAS A BODEGA EN ${known.length} ARTÍCULOS`}${unk.length ? ` · <strong>${unk.length}</strong> CÓDIGO(S) NO ESTÁN EN EL CATÁLOGO (EN GRIS)` : ''}${fixedN ? ` · <strong>${fixedN}</strong> CÓDIGO(S) CORREGIDOS POR EL 0 INICIAL` : ''}.</div>
       ${st.impDup ? `<div class="notice alpha-warn">${esc(st.impDup)}</div>` : ''}
       <div class="tablewrap alpha-scroll"><table><thead><tr><th>SKU</th><th>LOTE (ARCHIVO)</th><th>DESCRIPCIÓN</th><th>BODEGA ACTUAL</th><th>${isCount ? 'CONTADO' : 'SUMA'}</th>${isCount ? '' : '<th>QUEDARÁ</th>'}</tr></thead><tbody>
-      ${imp.parsed.rows.map(r => { const p = P[r.sku]; return p ? `<tr><td>${esc(r.sku)}</td><td>${esc(r.lot)}</td><td>${esc(p.name)}</td><td>${p.warehouse}</td><td><strong>${isCount ? '' : '+'}${r.qty}</strong></td>${isCount ? '' : `<td><strong>${p.warehouse + r.qty}</strong></td>`}</tr>` : `<tr class="alpha-unknown"><td>${esc(r.sku)}</td><td>${esc(r.lot)}</td><td>NO ESTÁ EN EL CATÁLOGO</td><td>—</td><td>${r.qty}</td>${isCount ? '' : '<td>—</td>'}</tr>`; }).join('')}
+      ${rows.map(r => { const p = r.to ? P[r.to] : null; return p ? `<tr><td>${r.fixed ? `<span class="pill green">CORREGIDO</span> ${esc(r.sku)} → <strong>${esc(r.to)}</strong>` : esc(r.sku)}</td><td>${esc(r.lot)}</td><td>${esc(p.name)}</td><td>${p.warehouse}</td><td><strong>${isCount ? '' : '+'}${r.qty}</strong></td>${isCount ? '' : `<td><strong>${p.warehouse + r.qty}</strong></td>`}</tr>` : `<tr class="alpha-unknown"><td>${esc(r.sku)}</td><td>${esc(r.lot)}</td><td>${r.amb ? 'VARIOS POSIBLES: ' + esc(r.amb.join(', ')) : 'NO ESTÁ EN EL CATÁLOGO'}</td><td>—</td><td>${r.qty}</td>${isCount ? '' : '<td>—</td>'}</tr>`; }).join('')}
       </tbody></table></div>
       <div class="actions">${st.impDup && !isAdm() ? '' : `<button type="button" class="btn" ${st.impBusy ? 'disabled' : ''} onclick="Alpha.applyImport(${st.impDup ? 'true' : 'false'})">${st.impBusy ? 'APLICANDO…' : st.impDup ? 'FORZAR (SOLO ADMIN)' : isCount ? 'AGREGAR AL CONTEO GENERAL' : 'APLICAR IMPORTACIÓN'}</button>`}
         <button type="button" class="btn secondary" onclick="Alpha.cancelImport()">CANCELAR</button></div></div>`;
@@ -649,10 +681,20 @@ const Alpha = (function () {
     st.loadedWh = Date.now();
     try { st.count = await call('wh.countStatus'); } catch (e) { /* sin conexión */ }
     await loadUnknown(true);
-    if (page === 'warehouse') render();
+    refreshWhCards();
   }
   async function loadUnknown(silent) {
-    try { const r = await call('wh.unknown'); st.unknown = r.rows; if (!silent && page === 'warehouse') render(); } catch (e) { /* sin conexión */ }
+    try { const r = await call('wh.unknown'); st.unknown = r.rows; if (!silent) refreshWhCards(); } catch (e) { /* sin conexión */ }
+  }
+  /** Redibuja SOLO las tarjetas ALPHA de Bodega (no toda la página) para no borrar lo que el usuario
+   *  está capturando en "REGISTRAR MOVIMIENTO"; si está escribiendo dentro de ellas, espera. */
+  function refreshWhCards() {
+    if (page !== 'warehouse') return;
+    const el = document.getElementById('alphaWhCards');
+    if (!el) return;
+    if (el.contains(document.activeElement) && document.activeElement !== document.body) return;
+    el.innerHTML = warehouseCards();
+    applyReadOnly();
   }
   async function countAction(kind) {
     if (!isAdm()) return toast('EL CONTEO GENERAL SOLO LO MANEJA EL ADMINISTRADOR.');
@@ -681,6 +723,7 @@ const Alpha = (function () {
     const s = st.countSummary;
     modal(`<h2>RESUMEN DEL CONTEO GENERAL</h2>
       <div class="grid alpha-mini">${[['ARCHIVOS', s.files], ['ARTÍCULOS CON PIEZAS', s.withPieces], ['QUEDAN EN 0', s.toZero], ['CAMBIAN', s.changed], ['PIEZAS ANTES', s.before], ['PIEZAS DESPUÉS', s.after], ['NO ESTÁN EN CATÁLOGO', s.unknown]].map(x => `<div class="card"><div class="metric">${x[1]}</div><div class="muted">${x[0]}</div></div>`).join('')}</div>
+      ${(s.corrected || []).length ? `<div class="notice">${s.corrected.length} CÓDIGO(S) CORREGIDOS POR EL 0 INICIAL: ${s.corrected.slice(0, 20).map(c => esc(c.from) + ' → ' + esc(c.to)).join(' · ')}${s.corrected.length > 20 ? '…' : ''}</div>` : ''}
       <h3>QUEDARÁN EN 0 (NO VINIERON EN NINGÚN ARCHIVO) · ${s.toZero}</h3>
       ${s.toZeroList.length ? `<div class="tablewrap alpha-scroll"><table><thead><tr><th>SKU</th><th>DESCRIPCIÓN</th><th>BODEGA ANTES</th></tr></thead><tbody>${s.toZeroList.map(r => `<tr><td>${esc(r.sku)}</td><td>${esc(r.name)}</td><td>${r.before}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">NINGUNO.</div>'}
       <h3>MAYORES DIFERENCIAS</h3>
@@ -749,7 +792,7 @@ const Alpha = (function () {
     return `<div class="card alpha-card"><h3>SKU NO ENCONTRADOS (${u.length}) <button type="button" class="btn small secondary" onclick="Alpha.refreshUnknown()">ACTUALIZAR</button></h3>
       <div class="muted">CÓDIGOS QUE VINIERON EN UN EXCEL PERO NO EXISTEN EN EL CATÁLOGO. NO MOVIERON EXISTENCIAS. TAMBIÉN ESTÁN EN LA PESTAÑA "SKU NO ENCONTRADOS" DE SHEETS.</div>
       ${ready.length ? `<div class="notice">${ready.length} YA SE DIERON DE ALTA EN EL CATÁLOGO: PUEDES AGREGAR SUS PIEZAS A BODEGA.</div>` : ''}
-      <div class="tablewrap alpha-scroll"><table><thead><tr><th>SKU</th><th>LOTE</th><th>CANTIDAD</th><th>VENDEDOR</th><th>ARCHIVO</th><th>ACCIÓN</th></tr></thead><tbody>${u.slice(0, 200).map(x => `<tr class="${x.inCatalog ? '' : 'alpha-unknown'}"><td>${esc(x.sku)}</td><td>${esc(x.lot)}</td><td>${x.qty}</td><td>${esc(x.vendor)}</td><td>${esc(x.file)}</td>
+      <div class="tablewrap alpha-scroll"><table><thead><tr><th>SKU</th><th>LOTE</th><th>CANTIDAD</th><th>VENDEDOR</th><th>ARCHIVO</th><th>ACCIÓN</th></tr></thead><tbody>${u.slice(0, 200).map(x => `<tr class="${x.inCatalog ? '' : 'alpha-unknown'}"><td>${esc(x.sku)}${x.note ? `<br><small>${esc(x.note)}</small>` : ''}</td><td>${esc(x.lot)}</td><td>${x.qty}</td><td>${esc(x.vendor)}</td><td>${esc(x.file)}</td>
         <td>${x.inCatalog && isAdm() ? `<button type="button" class="btn small" onclick="Alpha.unknownApply('${esc(x.sku)}',true)">AGREGAR ${x.qty} PZ</button> <button type="button" class="btn small secondary" onclick="Alpha.unknownApply('${esc(x.sku)}',false)">QUITAR</button>` : (x.inCatalog ? 'YA EN CATÁLOGO' : '—')}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
   async function unknownApply(sku, add) {
@@ -872,6 +915,13 @@ const Alpha = (function () {
       <h4>REPORTE SEMANAL</h4>
       <div class="muted">CADA LUNES A LAS 7:00 (HORA DE LA PAZ, BCS) SE GUARDA EN DRIVE, CARPETA "INVENTARIO SUC 301 · REPORTES", CON FALTANTES, EXCEDENTES, DIFERENCIAS CONTRA INTELISIS, MOVIMIENTOS DE LA SEMANA Y PUNTAJES. SI EVALUASTE TARDE, GENÉRALO DE NUEVO.</div>
       <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.weeklyNow()">GENERAR REPORTE DE LA SEMANA PASADA AHORA</button></div>
+      <h4>UNIR DUPLICADOS</h4>
+      <div class="muted">BUSCA ARTÍCULOS REPETIDOS (MISMO CÓDIGO CON Y SIN 0 INICIAL, O MISMA DESCRIPCIÓN Y LOTE). ELIGES EL CÓDIGO CORRECTO: LAS PIEZAS Y LAS POSICIONES DE LOS LAYOUTS PASAN A ÉL Y LOS DEMÁS SE DESACTIVAN (NO SE BORRAN). QUEDA EN EL KARDEX.</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.findDuplicates()">BUSCAR DUPLICADOS</button></div>
+      ${dupBlock()}
+      <h4>BORRAR CATÁLOGO DESDE 0</h4>
+      <div class="muted">DEJA EL CATÁLOGO VACÍO PARA VOLVER A IMPORTARLO (IMPORTAR CATÁLOGO DESDE EXCEL). ANTES SE GUARDA UN RESPALDO COMPLETO EN DRIVE. SE CONSERVAN USUARIOS, LOTES, LAYOUTS, CONTEOS Y KARDEX. LAS PIEZAS QUE TENÍAN LOS ARTÍCULOS QUEDAN REGISTRADAS EN EL KARDEX.</div>
+      <div class="actions"><button type="button" class="btn danger" onclick="Alpha.wipeCatalog()">BORRAR CATÁLOGO COMPLETO</button></div>
       <h4>LÍMITES CONFIGURABLES</h4>
       <div class="formrow">
         <div class="field"><label>MOTIVO OBLIGATORIO SI LA DIFERENCIA ES MAYOR A (PIEZAS)</label><input type="number" min="0" id="cfgMotive" value="${c.motiveLimit}"></div>
@@ -884,6 +934,34 @@ const Alpha = (function () {
         <td><select onchange="Alpha.setOwner('${esc(m.id)}',this.value)"><option value="">SIN RESPONSABLE</option>${users.map(u => `<option value="${esc(u.id)}" ${u.id === m.owner ? 'selected' : ''}>${esc(u.fullName)}</option>`).join('')}${m.owner && !users.some(u => u.id === m.owner) ? `<option value="${esc(m.owner)}" selected>${esc(m.ownerName)}</option>` : ''}</select></td>
         <td><button type="button" class="btn small secondary" onclick="Alpha.openFicha('${esc(m.id)}')">FICHA / QR</button></td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">NO HAY MUEBLES (LAYOUTS) CREADOS.</div></td></tr>'}</tbody></table></div>
     </div>`;
+  }
+  function dupBlock() {
+    const d = st.dups;
+    if (!d) return '';
+    if (d.loading) return '<div class="empty">BUSCANDO…</div>';
+    if (!d.groups.length) return '<div class="notice">NO HAY DUPLICADOS. EL CATÁLOGO ESTÁ LIMPIO.</div>';
+    return `<div class="notice">${d.groups.length} GRUPO(S) DE POSIBLES DUPLICADOS. MARCA EL CÓDIGO CORRECTO DE CADA UNO Y PULSA UNIR.</div>` + d.groups.map((g, gi) => `<div class="alpha-dup card">
+      <strong>${esc(g.type)}</strong>${g.suggested ? ' · <span class="muted">SUGERIDO: EL CÓDIGO CON 0 (EXCEL SUELE QUITARLO)</span>' : ''}
+      <div class="tablewrap"><table><thead><tr><th>CORRECTO</th><th>SKU</th><th>DESCRIPCIÓN</th><th>LOTE</th><th>PISO</th><th>BODEGA</th><th>POSICIONES</th></tr></thead><tbody>${g.items.map(it => `<tr>
+        <td><input type="radio" name="dup-${gi}" value="${esc(it.sku)}" ${it.sku === (g.suggested || g.items[0].sku) ? 'checked' : ''}></td><td><strong>${esc(it.sku)}</strong></td><td>${esc(it.name)}</td><td>${esc(it.lot)}</td><td>${it.floor}</td><td>${it.warehouse}</td><td>${it.positions.length ? esc(it.positions.join(', ')) : '—'}</td></tr>`).join('')}</tbody></table></div>
+      <button type="button" class="btn small" onclick="Alpha.mergeGroup(${gi})">UNIR EN EL CÓDIGO MARCADO</button></div>`).join('');
+  }
+  async function findDuplicates() {
+    if (!online('BUSCAR DUPLICADOS NECESITA INTERNET.')) return;
+    st.dups = { loading: true, groups: [] }; render();
+    try { if (Sync.hasPendingWork()) await Sync.syncNow(); st.dups = await call('catalog.duplicates'); } catch (e) { st.dups = null; toast(e.message || 'NO SE PUDO BUSCAR.'); }
+    render();
+  }
+  async function mergeGroup(gi) {
+    const g = st.dups && st.dups.groups[gi];
+    if (!g || !online()) return;
+    const sel = document.querySelector(`input[name="dup-${gi}"]:checked`);
+    const keep = sel ? sel.value : '';
+    const drop = g.items.map(i => i.sku).filter(s => s !== keep);
+    const pcs = g.items.filter(i => i.sku !== keep).reduce((a, i) => a + i.floor + i.warehouse, 0);
+    if (!confirm(`¿UNIR EN ${keep}?\n\nSE DESACTIVAN: ${drop.join(', ')}\nPASAN ${pcs} PIEZA(S) Y SUS POSICIONES A ${keep}.`)) return;
+    try { const r = await call('catalog.merge', { keep, drop }); st.dups = r; toast(r.message); await Sync.syncNow(); } catch (e) { toast(e.message || 'NO SE PUDO UNIR.'); }
+    render();
   }
   function saveCfg() {
     if (!isAdm()) return;
@@ -907,6 +985,17 @@ const Alpha = (function () {
       }
       if ((r.pendingUnknown || []).length) await Sync.syncNow();
     } catch (e) { toast(e.message || 'NO SE PUDO PUBLICAR.'); }
+    render();
+  }
+  async function wipeCatalog() {
+    if (!isAdm()) return toast('SOLO EL ADMINISTRADOR.');
+    if (!online('BORRAR EL CATÁLOGO NECESITA INTERNET.')) return;
+    const n = db.products.length, pcs = db.products.reduce((a, p) => a + Number(p.floor || 0) + Number(p.warehouse || 0), 0);
+    if (!confirm(`¿BORRAR LOS ${n} ARTÍCULOS DEL CATÁLOGO?\n\nSE PIERDEN ${pcs} PIEZAS DE PISO Y BODEGA (QUEDAN EN EL KARDEX).\nPRIMERO SE GUARDA UN RESPALDO EN DRIVE.\nDESPUÉS IMPORTA TU CATÁLOGO DESDE EXCEL.`)) return;
+    if (prompt('ESCRIBE BORRAR CATALOGO PARA CONFIRMAR:') !== 'BORRAR CATALOGO') return toast('NO SE BORRÓ.');
+    toast('GUARDANDO RESPALDO Y BORRANDO…');
+    try { if (Sync.hasPendingWork()) await Sync.syncNow(); const r = await call('catalog.wipe', { confirm: 'BORRAR CATALOGO' }); await Sync.syncNow(); toast(r.message); }
+    catch (e) { toast(e.message || 'NO SE PUDO BORRAR.'); }
     render();
   }
   async function weeklyNow() {
@@ -942,7 +1031,8 @@ const Alpha = (function () {
       const h = _warehouse();
       setTimeout(() => loadWarehouseInfo(false), 0);
       const i = h.indexOf('<div class="card"><h3>REGISTRAR MOVIMIENTO DE BODEGA');
-      return i < 0 ? h + warehouseCards() : h.slice(0, i) + warehouseCards() + h.slice(i);
+      const cards = '<div id="alphaWhCards">' + warehouseCards() + '</div>';
+      return i < 0 ? h + cards : h.slice(0, i) + cards + h.slice(i);
     };
     const _admin = admin;
     admin = function () { if (isAdm() && !(db.users || []).length && navigator.onLine && !st.usersAsked) { st.usersAsked = true; setTimeout(() => loadUsers(), 0); } return _admin() + adminCard(); };
@@ -954,34 +1044,349 @@ const Alpha = (function () {
       if (v.startsWith(QR_PREFIX)) { scanQuery = ''; return openFicha(v.slice(QR_PREFIX.length)); }
       return _scan(code, target);
     };
-    const _finish = finishCount;
-    finishCount = async function (id) {
-      const list = countDiffs(id);
-      let answers = null;
-      if (list.length) { answers = await askMotives(list, 'CONTEO DE PISO'); if (!answers) return; }
-      _finish(id);
-      const c = db.counts.find(x => x.id === id);
-      if (answers && c && up(c.status) === 'COMPLETADO') { pushMotiveMoves(list, answers, 'CONTEO DE PISO'); save(); }
+    // [ALPHA 1.2] modo rápido / escáner: código sin el 0 inicial encuentra el artículo correcto
+    const _locate = locateProductByCode;
+    locateProductByCode = function (raw) {
+      const code = up(raw);
+      if (!code) return null;
+      const exact = db.products.find(p => up(p.sku) === code);
+      if (exact) return exact;
+      const res = C.resolveSku(code, C.skuIndex(db.products));
+      if (res.sku) return db.products.find(p => up(p.sku) === res.sku) || null;
+      return _locate(raw);
     };
+    // [ALPHA 1.2] importar catálogo: nunca crea un artículo nuevo si ya existe su gemelo con/sin 0
+    const _prevCat = previewCatalogImport;
+    previewCatalogImport = async function () {
+      await _prevCat();
+      const idx = C.skuIndex(db.products);
+      let fixed = 0;
+      (importPreviewRows || []).forEach(it => {
+        if (it.exists) return;
+        const res = C.resolveSku(it.sku, idx);
+        if (res.sku && res.corrected) { it.corrected = it.sku; it.sku = res.sku; it.exists = true; fixed++; }
+      });
+      if (fixed) { render(); toast(fixed + ' CÓDIGO(S) DEL ARCHIVO CORREGIDOS POR EL 0 INICIAL: SE ACTUALIZAN, NO SE DUPLICAN.'); }
+    };
+    // [ALPHA 1.2] eliminar artículo aunque tenga existencia (con confirmación y kardex)
+    const _del = deleteProduct;
+    deleteProduct = function (sku) {
+      if (!isAdmin()) return _del(sku);
+      const p = db.products.find(x => x.sku === up(sku));
+      if (!p) return;
+      const f = Number(p.floor || 0), w = Number(p.warehouse || 0);
+      const pos = allMuebles().filter(m => m.items.some(it => up(it.sku) === p.sku)).map(m => m.name);
+      if (f > 0 || w > 0 || pos.length) {
+        const msg = `¿ELIMINAR ${p.sku} · ${p.name}?\n\n` + (f || w ? `SE PERDERÁN ${f} PZ DE PISO Y ${w} PZ DE BODEGA (QUEDA EN EL KARDEX).\n` : '') + (pos.length ? `ESTÁ EN LOS MUEBLES: ${pos.join(', ')} (ESAS POSICIONES QUEDAN SIN ARTÍCULO).\n` : '');
+        if (!confirm(msg)) return;
+        if (prompt('ESCRIBE ELIMINAR PARA CONFIRMAR:') !== 'ELIMINAR') return toast('NO SE ELIMINÓ.');
+        if (f || w) {
+          db.moves.push({ id: Date.now(), sku: p.sku, type: 'ELIMINADO CON EXISTENCIA', qty: -(f + w), reason: 'ELIMINADO CON EXISTENCIA', note: `PISO ${f} · BODEGA ${w}`, at: new Date().toISOString(), user: up(db.user) });
+          p.floor = 0; p.warehouse = 0;
+        }
+      }
+      return _del(sku);
+    };
+    // [ALPHA 1.2] borrar conteos de piso empezados (sin aplicar)
+    const _showCounts = showCounts;
+    showCounts = function () {
+      _showCounts();
+      const el = document.getElementById('countsList');
+      if (!el) return;
+      el.innerHTML = el.innerHTML.replace(/onclick="drawCount\((\d+)\)">ABRIR<\/button>/g, (all, id) => {
+        const c = db.counts.find(x => String(x.id) === id);
+        return c && canDeleteCount(c) ? all + ` <button type="button" class="btn small danger" onclick="Alpha.deleteCount(${id})">BORRAR</button>` : all;
+      });
+      applyReadOnly();
+    };
+    // [ALPHA 1.2] borrar inventarios físicos sin autorizar
+    const _inventory = inventory;
+    inventory = function () {
+      return _inventory().replace(/onclick="openPhysicalInventory\((\d+)\)">SELECCIONAR<\/button>/g, (all, id) => {
+        const s = (db.physicalInventories || []).find(x => String(x.id) === id);
+        return s && !s.applied && !isSup() && (isAdm() || up(s.createdBy) === up(db.user)) ? all + ` <button type="button" class="btn small danger" onclick="Alpha.deletePhys(${id})">BORRAR</button>` : all;
+      });
+    };
+    // [ALPHA 1.2] FINALIZAR ya no cambia el piso: el conteo queda listo y el ADMIN lo autoriza en Inventarios.
+    finishCount = function (id) {
+      const c = db.counts.find(x => x.id === id);
+      if (!c) return;
+      if (up(c.status) === 'COMPLETADO') return toast('ESTE CONTEO YA ESTÁ FINALIZADO.');
+      const home = findLayoutAnyLot(c.layoutId);
+      if (!home && !Object.keys(c.entries || {}).length) return toast('REGISTRA AL MENOS UNA POSICIÓN.');
+      c.status = 'COMPLETADO'; c.closed = new Date().toISOString(); c.flow = 'inv';
+      db.moves.push({ id: Date.now(), type: 'CONTEO DE PISO', detail: `${up(c.lotName)} · ${up(c.layoutName || '')} · CONTEO #${id} · PENDIENTE DE AUTORIZAR`, at: new Date().toISOString(), user: up(db.user) });
+      save(); render();
+      const ses = activeSessionFor(c.dept);
+      toast(ses ? `CONTEO TERMINADO. YA APARECE EN EL INVENTARIO ${ses.date} DE ${ses.dept}; EL ADMINISTRADOR AUTORIZA LAS DIFERENCIAS.`
+        : 'CONTEO TERMINADO. EL ADMINISTRADOR LO AUTORIZA EN INVENTARIOS (LAS EXISTENCIAS AÚN NO CAMBIAN).');
+    };
+    // [ALPHA 1.2] la lista de Inventarios muestra lo contado en los círculos
+    const _detail = renderPhysicalInventoryDetail;
+    renderPhysicalInventoryDetail = function (ses) {
+      const info = sessionCounted(ses);
+      let html = _detail(ses);
+      if (ses.applied || up(ses.status) === 'CERRADO') return html;
+      ses.items.forEach(it => {
+        const x = info.bySku[up(it.sku)];
+        if (!x) return;
+        const tag = `<br><small class="alpha-src">${x.src === 'checklist' ? '● CHECKLIST · ' + esc(x.muebles.join(', ')) + (x.pendingMuebles ? ` · FALTA CONTAR ${x.pendingMuebles} MUEBLE(S)` : '') : '✎ CAPTURADO EN LA LISTA'}</small>`;
+        html = html.replace(`<td>${esc(it.sku)}</td><td>${esc(it.name)}</td>`, `<td>${esc(it.sku)}</td><td>${esc(it.name)}${tag}</td>`);
+      });
+      const note = `<div class="notice alpha-sync">UN SOLO CONTEO, DOS VISTAS: LO CONTADO EN LOS CÍRCULOS DEL CHECKLIST APARECE AQUÍ EN PISO, Y LO QUE CAPTURES AQUÍ MUEVE LOS CÍRCULOS.
+        ${info.muebles ? `<strong>${info.muebles}</strong> MUEBLE(S) CONTADOS EN CHECKLIST · <strong>${info.fromChecklist}</strong> ARTÍCULO(S) DESDE CHECKLIST · ` : ''}<strong>${info.manual}</strong> CAPTURADO(S) EN LISTA.
+        ${info.open ? `<br>⚠ HAY ${info.open} MUEBLE(S) CON CONTEO SIN FINALIZAR.` : ''} AL AUTORIZAR SOLO CAMBIAN LOS ARTÍCULOS CONTADOS; LOS DEMÁS NO SE TOCAN.</div>`;
+      return html.replace('<div class="tablewrap" style="margin-top:12px">', note + '<div class="tablewrap" style="margin-top:12px">');
+    };
+    // [ALPHA 1.2] lo que se captura en la lista mueve los círculos del mueble
+    const _upd = updatePhysItemSilent;
+    updatePhysItemSilent = function (invId, posKey, field, rawVal) {
+      const ses = db.physicalInventories.find(x => x.id === invId);
+      const it = ses?.items.find(x => x.posKey === posKey);
+      const ok = _upd(invId, posKey, field, rawVal);
+      if (!ok || !ses || !it) return ok;
+      if (field === 'countedWarehouse') { it.whSrc = 'manual'; return ok; }
+      if (!pushListToCircles(ses, it, Number(rawVal))) it.floorSrc = 'manual';
+      else it.floorSrc = 'checklist';
+      save();
+      return ok;
+    };
+    // [ALPHA 1.2] autorizar: aplica lo contado (círculos y lista) y no toca lo que nadie contó
     const _auth = authorizeAndApplyPhysDiffs;
     authorizeAndApplyPhysDiffs = async function (invId) {
-      const s = db.physicalInventories.find(x => x.id === invId);
-      if (!isAdmin() || !s || s.applied) return _auth(invId);
+      const ses = db.physicalInventories.find(x => x.id === invId);
+      if (!isAdmin() || !ses || ses.applied) return _auth(invId);
+      const info = sessionCounted(ses);
+      if (info.open && !confirm(`HAY ${info.open} MUEBLE(S) CON CONTEO SIN FINALIZAR. ¿AUTORIZAR DE TODOS MODOS CON LO QUE LLEVAN?`)) return;
       const lim = cfg().motiveLimit, list = [];
-      s.items.forEach(it => {
+      ses.items.forEach(it => {
         const p = db.products.find(x => x.sku === it.sku);
         if (!p) return;
-        const f = Number(it.countedFloor || 0), w = Number(it.countedWarehouse || 0);
+        const x = info.bySku[up(it.sku)];
+        const f = x ? x.floor : Number(p.floor || 0);
+        const w = it.whSrc === 'manual' ? Number(it.countedWarehouse || 0) : Number(p.warehouse || 0);
+        it.countedFloor = f; it.countedWarehouse = w;          // lo no contado queda igual que el sistema
         if (Math.abs(f - p.floor) > lim) list.push({ sku: p.sku, name: p.name, where: 'PISO · INV. FÍSICO', before: p.floor, after: f });
         if (Math.abs(w - p.warehouse) > lim) list.push({ sku: p.sku, name: p.name, where: 'BODEGA · INV. FÍSICO', before: p.warehouse, after: w });
       });
       let answers = null;
       if (list.length) { answers = await askMotives(list, 'INVENTARIO FÍSICO'); if (!answers) return; }
       _auth(invId);
-      if (answers && s.applied) { pushMotiveMoves(list, answers, 'AJUSTE INVENTARIO FÍSICO'); save(); }
+      if (!ses.applied) return;
+      if (answers) pushMotiveMoves(list, answers, 'AJUSTE INVENTARIO FÍSICO');
+      // los conteos del checklist usados quedan marcados como aplicados para esos artículos
+      info.counts.forEach(cid => {
+        const c = db.counts.find(x => x.id === cid);
+        if (!c) return;
+        const skus = new Set(c.appliedSkus || []);
+        Object.values(c.entries || {}).forEach(e => { if (info.bySku[up(e.sku)]) skus.add(up(e.sku)); });
+        countSkus(c).forEach(sk => { if (info.bySku[sk]) skus.add(sk); });
+        c.appliedSkus = [...skus]; c.appliedIn = (c.appliedIn || []).concat(ses.id);
+      });
+      save(); render();
+    };
+    // [ALPHA 1.2] aviso en el conteo de círculos
+    const _draw = drawCount;
+    drawCount = function (id) {
+      _draw(id);
+      const c = db.counts.find(x => x.id === id), area = document.getElementById('countArea');
+      if (!c || !area) return;
+      const ses = activeSessionFor(c.dept);
+      const n = document.createElement('div');
+      n.className = 'notice alpha-sync';
+      n.textContent = (ses ? `ESTE CONTEO TAMBIÉN SE VE EN INVENTARIOS (${ses.date} · ${ses.dept}${ses.lot ? ' / ' + ses.lot : ''}). ` : 'ESTE CONTEO SE VERÁ EN INVENTARIOS. ')
+        + 'LAS EXISTENCIAS CAMBIAN CUANDO EL ADMINISTRADOR AUTORIZA.' + ((c.appliedSkus || []).length ? ' (YA AUTORIZADO)' : '');
+      const h = area.querySelector('h3');
+      if (h) h.insertAdjacentElement('afterend', n);
+    };
+    // [ALPHA 1.2] Inventarios: aviso de muebles contados que esperan autorización
+    const _inv2 = inventory;
+    inventory = function () {
+      const h = _inv2();
+      const pend = pendingByDept();
+      const depts = Object.keys(pend).filter(d => pend[d].length);
+      if (!depts.length) return h;
+      const card = `<div class="card alpha-card alpha-sync"><h3>CONTEOS DEL CHECKLIST QUE ESPERAN AUTORIZACIÓN</h3>
+        ${depts.map(d => { const ses = activeSessionFor(d); return `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-top:6px"><div><strong>${esc(d)}</strong> · ${pend[d].length} MUEBLE(S): ${esc(pend[d].map(c => up(c.layoutName || '')).slice(0, 6).join(', '))}${pend[d].length > 6 ? '…' : ''}</div>
+          ${ses ? `<button type="button" class="btn small secondary" onclick="openPhysicalInventory(${ses.id})">VER EN INVENTARIO ${esc(ses.date)}</button>` : (hasModulePermission('inventory') && !isSup() ? `<button type="button" class="btn small" onclick="Alpha.openSessionFor('${esc(d)}')">ABRIR INVENTARIO DE ${esc(d)}</button>` : '')}</div>`; }).join('')}
+        <div class="footnote">LOS MUEBLES CONTADOS CON LOS CÍRCULOS APARECEN EN LA LISTA DEL INVENTARIO DE SU DEPARTAMENTO. LAS EXISTENCIAS CAMBIAN AL AUTORIZAR.</div></div>`;
+      const i = h.indexOf('<div class="card"><h3>ABRIR NUEVO INVENTARIO FÍSICO');
+      return i < 0 ? h + card : h.slice(0, i) + card + h.slice(i);
     };
   }
 
+  /* ------------------------ ALPHA 1.2 · Checklist por DEPARTAMENTO › MUEBLE › LOTES ------------------------ */
+  const natural = (a, b) => String(a).localeCompare(String(b), 'es', { numeric: true, sensitivity: 'base' });
+  /** Muebles de un departamento (cada uno una sola vez) con los lotes que trae y sus posiciones por lote. */
+  function deptMuebles(dept) {
+    const P = C.bySku(db.products);
+    return allMuebles().filter(m => m.dept === up(dept)).map(m => {
+      const lots = {};
+      m.items.forEach(it => { const p = P[up(it.sku)]; const ln = p ? up(p.lot) : m.lotName; lots[ln] = (lots[ln] || 0) + 1; });
+      if (!Object.keys(lots).length) lots[m.lotName] = 0;
+      return Object.assign({}, m, { lots: Object.keys(lots).sort(natural).map(n => ({ name: n, positions: lots[n] })) });
+    }).sort((a, b) => natural(a.name, b.name));
+  }
+  function renderMueblePicker() {
+    const list = deptMuebles(selectedDept);
+    const cur = list.find(m => m.id === selectedLayoutId) || null;
+    const covered = new Set();
+    list.forEach(m => m.lots.forEach(l => covered.add(l.name)));
+    const without = getSortedLots(selectedDept, false).filter(l => !covered.has(up(l.name)));
+    return `<h3>2. MUEBLES DE ${esc(selectedDept)}</h3>
+      <div class="layout-grid">${list.map(m => `<button type="button" class="navtile ${m.id === selectedLayoutId ? 'active' : ''}" onclick="selectLayout('${esc(m.id)}')"><strong>${esc(m.name)}</strong><small>${m.items.length} POS. · ${esc(m.lots.map(l => l.name).join(' + '))}</small></button>`).join('')
+        || '<div class="empty">ESTE DEPARTAMENTO AÚN NO TIENE MUEBLES. CRÉALOS EN ADMINISTRACIÓN › LAYOUTS. MIENTRAS, SE PUEDE CONTAR EN INVENTARIOS (LISTA).</div>'}</div>
+      ${cur ? `<div class="alpha-mueble-lots"><h3>3. LOTES EN ${esc(cur.name)}</h3>
+        <div class="alpha-lot-chips">${cur.lots.map(l => `<span class="alpha-lot-chip"><strong>${esc(l.name)}</strong> · ${l.positions} POS.</span>`).join('')}</div>
+        <button type="button" class="btn" onclick="startSelectedCount()">INICIAR / CONTINUAR CONTEO</button></div>` : ''}
+      ${without.length ? `<details class="alpha-nolay"><summary>${without.length} LOTE(S) SIN MUEBLE · SE CUENTAN EN INVENTARIOS (LISTA)</summary><div class="footnote">${esc(without.map(l => l.name).join(' · '))}</div></details>` : ''}`;
+  }
+
+  /* ------------------------ ALPHA 1.2 · muebles compartidos y conteo único ------------------------ */
+  /** Muebles de un lote: los propios + los de otros lotes del mismo depto. que tienen artículos de este lote. */
+  function layoutsForLot(lot) {
+    if (!lot) return [];
+    const own = (lot.layouts || []).slice();
+    const ids = new Set(own.map(x => x.id));
+    const lotName = up(lot.name), dept = up(lot.dept);
+    const P = C.bySku(db.products);
+    (db.lots || []).forEach(o => {
+      if (o.id === lot.id || o.active === false || up(o.dept) !== dept) return;
+      (o.layouts || []).forEach(ly => {
+        if (ids.has(ly.id)) return;
+        if ((ly.items || []).some(it => { const p = P[up(it.sku)]; return p && up(p.lot) === lotName; })) {
+          ids.add(ly.id);
+          own.push(Object.assign(Object.create(ly), ly, { _sharedFrom: up(o.name) }));
+        }
+      });
+    });
+    return own;
+  }
+  function countSkus(c) {
+    const home = findLayoutAnyLot(c.layoutId);
+    return home ? (home.layout.items || []).map(it => up(it.sku)) : Object.values(c.entries || {}).map(e => up(e.sku));
+  }
+  /** Conteos del checklist que van a inventario y aún no se aplican (el más reciente de cada mueble). */
+  function pendingCounts(dept) {
+    const latest = {};
+    (db.counts || []).forEach(c => {
+      if (c.flow !== 'inv' || (dept && up(c.dept) !== up(dept))) return;
+      const t = Date.parse(c.created || '') || c.id;
+      if (!latest[c.layoutId] || t > latest[c.layoutId].t) latest[c.layoutId] = { c, t };
+    });
+    return Object.values(latest).map(x => x.c);
+  }
+  function pendingByDept() {
+    const out = {};
+    pendingCounts('').forEach(c => {
+      const skus = countSkus(c).filter(s => !(c.appliedSkus || []).includes(s));
+      if (!skus.length || (!Object.keys(c.entries || {}).length && up(c.status) !== 'COMPLETADO')) return;
+      (out[up(c.dept)] = out[up(c.dept)] || []).push(c);
+    });
+    return out;
+  }
+  function activeSessionFor(dept) {
+    return (db.physicalInventories || []).filter(s => !s.applied && up(s.status) !== 'CERRADO' && up(s.dept) === up(dept)).sort((a, b) => b.id - a.id)[0] || null;
+  }
+  /**
+   * Piso contado de cada artículo del inventario.
+   * Checklist: suma de las posiciones de los muebles (una posición cuenta si tiene captura o si su conteo ya se finalizó).
+   * Lista: lo capturado a mano cuando el artículo no está en ningún mueble. Lo demás: no contado (no se toca).
+   */
+  function sessionCounted(ses) {
+    const inScope = new Set(ses.items.map(it => up(it.sku)));
+    const bySku = {};
+    const counts = [];
+    let open = 0;
+    const muebleSet = new Set();
+    pendingCounts(ses.dept).forEach(c => {
+      const home = findLayoutAnyLot(c.layoutId);
+      const items = home ? home.layout.items || [] : Object.entries(c.entries || {}).map(([pos, e]) => ({ pos: Number(pos), sku: e.sku }));
+      let used = false;
+      items.forEach(it => {
+        const sku = up(it.sku);
+        if (!inScope.has(sku) || (c.appliedSkus || []).includes(sku)) return;
+        const e = (c.entries || {})[it.pos];
+        const counted = e || up(c.status) === 'COMPLETADO';
+        const x = bySku[sku] = bySku[sku] || { floor: 0, src: 'checklist', muebles: [], positions: 0, countedPositions: 0, pendingMuebles: 0 };
+        x.positions++;
+        if (counted) { x.floor += Number(e?.qty || 0); x.countedPositions++; if (!x.muebles.includes(up(c.layoutName || ''))) x.muebles.push(up(c.layoutName || '')); used = true; }
+      });
+      if (used) { counts.push(c.id); muebleSet.add(c.layoutId); if (up(c.status) !== 'COMPLETADO') open++; }
+    });
+    // artículos que están en muebles sin conteo: cuántos muebles faltan
+    allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => {
+      if (muebleSet.has(m.id)) return;
+      m.items.forEach(it => { const x = bySku[up(it.sku)]; if (x && x.src === 'checklist') x.pendingMuebles++; });
+    });
+    Object.keys(bySku).forEach(k => { if (!bySku[k].countedPositions) delete bySku[k]; });
+    let manual = 0;
+    ses.items.forEach(it => {
+      const k = up(it.sku);
+      if (!bySku[k] && it.floorSrc === 'manual') { bySku[k] = { floor: Number(it.countedFloor || 0), src: 'manual', muebles: [] }; manual++; }
+    });
+    // lo que se ve en la lista = lo contado
+    ses.items.forEach(it => { const x = bySku[up(it.sku)]; if (x) it.countedFloor = x.floor; });
+    return { bySku, counts, open, muebles: muebleSet.size, manual, fromChecklist: Object.values(bySku).filter(x => x.src === 'checklist').length };
+  }
+  /** Lleva a los círculos un piso capturado en la lista. Devuelve false si el artículo no está en ningún mueble. */
+  function pushListToCircles(ses, it, total) {
+    if (!hasModulePermission('checklist')) return false;
+    const sku = up(it.sku);
+    const spots = [];
+    allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => m.items.forEach(p => { if (up(p.sku) === sku) spots.push({ m, pos: p.pos }); }));
+    if (!spots.length) return false;
+    const countFor = m => {
+      let c = pendingCounts(ses.dept).find(x => x.layoutId === m.id && !(x.appliedSkus || []).includes(sku));
+      if (!c) {
+        const home = findLayoutAnyLot(m.id);
+        c = { id: Date.now() + Math.floor(Math.random() * 1000), dept: up(home.lot.dept), lotId: home.lot.id, lotName: up(home.lot.name), layoutId: m.id, layoutName: up(m.name),
+          type: home.layout.type || 'custom', status: 'EN PROCESO', created: new Date().toISOString(), entries: {}, owner: up(db.user), flow: 'inv' };
+        db.counts.push(c);
+      }
+      return c;
+    };
+    // las demás posiciones conservan lo suyo; la primera absorbe la diferencia
+    let others = 0;
+    spots.slice(1).forEach(sp => { const c = pendingCounts(ses.dept).find(x => x.layoutId === sp.m.id); others += Number(c?.entries?.[sp.pos]?.qty || 0); });
+    const first = spots[0];
+    const c = countFor(first.m);
+    const q = Math.max(0, total - others);
+    if (total < others) toast(`${sku} ESTÁ EN ${spots.length} POSICIONES: AJUSTA LAS DEMÁS EN EL CHECKLIST.`);
+    c.entries[first.pos] = Object.assign(c.entries[first.pos] || {}, { sku, qty: q, user: up(db.user), at: new Date().toISOString(), note: c.entries[first.pos]?.note || 'CAPTURADO EN LISTA' });
+    return true;
+  }
+  function openSessionFor(dept) {
+    if (!hasModulePermission('inventory') || isSup()) return toast('NO TIENES PERMISO DE INVENTARIOS.');
+    const scope = getFilteredProducts({ dept: up(dept), lot: '' });
+    if (!scope.length) return toast('NO HAY ARTÍCULOS ACTIVOS EN ESE DEPARTAMENTO.');
+    const ses = { id: Date.now(), date: new Date().toISOString().slice(0, 10), dept: up(dept), lot: '', status: 'ACTIVO', createdBy: up(db.user), createdAt: new Date().toISOString(), applied: false, correctionRequests: [],
+      items: scope.map((p, idx) => ({ posKey: `${p.sku}-${idx + 1}`, sku: p.sku, name: p.name, lot: p.lot, sysFloor: Number(p.floor || 0), sysWarehouse: Number(p.warehouse || 0),
+        sysTotal: Number(p.floor || 0) + Number(p.warehouse || 0), countedFloor: Number(p.floor || 0), countedWarehouse: Number(p.warehouse || 0), lockedBy: '', updatedBy: '', updatedAt: '' })) };
+    db.physicalInventories.push(ses);
+    selectedPhysInvId = ses.id;
+    save(); render(); toast('INVENTARIO DE ' + up(dept) + ' ABIERTO CON LOS CONTEOS DEL CHECKLIST.');
+  }
+
+  function canDeleteCount(c) { return !isSup() && (up(c.status) !== 'COMPLETADO' || (c.flow === 'inv' && !(c.appliedSkus || []).length)) && (isAdm() || up(c.owner) === up(db.user)); }
+  function deleteCount(id) {
+    const c = db.counts.find(x => x.id === id);
+    if (!c || !canDeleteCount(c)) return toast('ESE CONTEO YA SE FINALIZÓ O NO ES TUYO: NO SE PUEDE BORRAR.');
+    if (!confirm(`¿BORRAR EL CONTEO ${up(c.lotName || '')} · ${up(c.layoutName || '')}?\nNO CAMBIA EXISTENCIAS PORQUE NUNCA SE APLICÓ.`)) return;
+    db.counts = db.counts.filter(x => x.id !== id);
+    db.moves.push({ id: Date.now(), type: 'CONTEO BORRADO SIN APLICAR', detail: `${up(c.lotName || '')} · ${up(c.layoutName || '')} · CONTEO #${id}`, at: new Date().toISOString(), user: up(db.user) });
+    save(); render(); toast('CONTEO BORRADO.');
+  }
+  function deletePhys(id) {
+    const s = (db.physicalInventories || []).find(x => x.id === id);
+    if (!s || s.applied) return toast('ESE INVENTARIO YA SE AUTORIZÓ: NO SE PUEDE BORRAR.');
+    if (!isAdm() && up(s.createdBy) !== up(db.user)) return toast('SOLO QUIEN LO EMPEZÓ O EL ADMINISTRADOR PUEDE BORRARLO.');
+    if (!confirm(`¿BORRAR EL INVENTARIO FÍSICO ${s.date} · ${s.dept}?\nNO CAMBIA EXISTENCIAS PORQUE NO SE HA AUTORIZADO.`)) return;
+    db.physicalInventories = db.physicalInventories.filter(x => x.id !== id);
+    if (selectedPhysInvId === id) selectedPhysInvId = null;
+    db.moves.push({ id: Date.now(), type: 'CONTEO BORRADO SIN APLICAR', detail: `INVENTARIO FÍSICO ${s.date} · ${s.dept}`, at: new Date().toISOString(), user: up(db.user) });
+    save(); render(); toast('INVENTARIO FÍSICO BORRADO.');
+  }
   function afterRender() {
     document.body.classList.toggle('alpha-readonly', isSup());
     if (!db.loggedOut && Sync.hasSession() && !Sync.needsFirstSync()) {
@@ -1002,7 +1407,8 @@ const Alpha = (function () {
     pickImport, applyImport, cancelImport, countAction, refreshUnknown() { loadUnknown(); }, unknownApply,
     quickToggle, quickCode, quickAdd, quickUndo, setQuickRef(v) { st.quickRef = up(v); },
     noMovementTab, scoresTab, onReportTab, nomoveLoad, exportNomove, loadHistory, exportScores,
-    saveCfg, publish, weeklyNow,
+    layoutsForLot, deptMuebles, renderMueblePicker, openSessionFor, _sessionCounted: sessionCounted,
+    saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
   };
 })();
