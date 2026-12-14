@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.2.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -250,7 +250,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.2';
+  const LABEL = 'ALPHA 1.2.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -694,6 +694,7 @@ const Alpha = (function () {
     if (!el) return;
     if (el.contains(document.activeElement) && document.activeElement !== document.body) return;
     el.innerHTML = warehouseCards();
+    applyFolds();
     applyReadOnly();
   }
   async function countAction(kind) {
@@ -1068,6 +1069,26 @@ const Alpha = (function () {
       });
       if (fixed) { render(); toast(fixed + ' CÓDIGO(S) DEL ARCHIVO CORREGIDOS POR EL 0 INICIAL: SE ACTUALIZAN, NO SE DUPLICAN.'); }
     };
+    // [ALPHA 1.2.1] el mismo archivo del catálogo puede traer MUEBLE / POSICION / RESPONSABLE
+    const _prevCat121 = previewCatalogImport;
+    previewCatalogImport = async function () {
+      st.mplan = null;
+      const file = document.getElementById('catalogImportFile')?.files?.[0];   // se toma ANTES de redibujar
+      await _prevCat121();
+      try {
+        if (isAdm() && !(db.users || []).length && navigator.onLine) { try { const r = await Sync.api('users.list', {}); db.users = r.users; } catch (e) { /* sin conexión */ } }
+        st.mplan = await buildMueblePlan(file);
+      } catch (e) { console.error('[ALPHA]', e); st.mplan = null; }
+      if (st.mplan && st.mplan.groups.length) { render(); toast(`VISTA PREVIA LISTA · ${st.mplan.groups.length} MUEBLE(S) EN EL ARCHIVO.`); }
+    };
+    const _confirmCat = confirmCatalogImport;
+    confirmCatalogImport = function () {
+      const plan = st.mplan, ok = (importPreviewRows || []).length && hasModulePermission('admin');
+      const r = _confirmCat.apply(this, arguments);
+      st.mplan = null;
+      if (ok && plan && plan.groups.length) applyMueblePlan(plan);
+      return r;
+    };
     // [ALPHA 1.2] eliminar artículo aunque tenga existencia (con confirmación y kardex)
     const _del = deleteProduct;
     deleteProduct = function (sku) {
@@ -1395,8 +1416,210 @@ const Alpha = (function () {
         if (head) head.insertAdjacentElement('afterend', countTodayStrip());
       }
     }
+    if (page === 'admin' && st.mplan) {
+      const card = [...document.querySelectorAll('#view .card')].find(c => /^IMPORTAR CAT/.test(up((c.querySelector('h3') || {}).textContent || '')));
+      if (card && !card.querySelector('.alpha-mplan')) card.insertAdjacentHTML('beforeend', mueblePlanHtml());
+    }
+    applyFolds();
     renderBell();
     applyReadOnly();
+  }
+
+
+  /* ------------------------ ALPHA 1.2.1 · muebles desde el catálogo ------------------------ */
+  const normH = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+  function findUserBy(v) {
+    const k = up(v);
+    if (!k) return null;
+    return (db.users || []).find(u => u.active !== false && (up(u.username) === k || up(u.fullName) === k)) || null;
+  }
+  function templateSize(type) { try { return type === 'custom' ? Infinity : buildTemplateItems(type, []).length; } catch (e) { return Infinity; } }
+  /** Lee MUEBLE / POSICION / RESPONSABLE del mismo archivo del catálogo y arma el plan (no cambia nada). */
+  async function buildMueblePlan(file) {
+    if (!file || !(importPreviewRows || []).length) return null;
+    const rows = await readTabularFile(file);
+    if (rows.length < 2) return null;
+    const h = rows[0].map(normH);
+    const iM = h.findIndex(x => ['mueble', 'muebles', 'exhibidor'].includes(x));
+    const iS = h.findIndex(x => ['sku', 'codigo', 'clave', 'articulo'].includes(x));
+    if (iM < 0 || iS < 0) return null;
+    const iP = h.findIndex(x => ['posicion', 'pos', '#'].includes(x));
+    const iR = h.findIndex(x => ['responsable', 'encargado'].includes(x));
+    const bySrc = {};
+    importPreviewRows.forEach(it => { bySrc[up(it.corrected || it.sku)] = it; bySrc[up(it.sku)] = bySrc[up(it.sku)] || it; });
+    const groups = {}, order = [];
+    rows.slice(1).forEach((r, i) => {
+      const name = up(r[iM]), raw = up(r[iS]);
+      if (!name || !raw) return;
+      const it = bySrc[raw];
+      if (!it) return;
+      const key = up(it.dept) + '|' + name;
+      let g = groups[key];
+      if (!g) { g = groups[key] = { name, dept: up(it.dept), rows: [], respRaw: '', resp: '', respName: '', problems: [] }; order.push(g); }
+      const posRaw = iP >= 0 ? String(r[iP] == null ? '' : r[iP]).trim() : '';
+      g.rows.push({ line: i + 2, sku: it.sku, name: it.name, lot: up(it.lot), pos: posRaw === '' ? null : Number(posRaw), posRaw });
+      const rv = iR >= 0 ? up(r[iR]) : '';
+      if (rv && !g.respRaw) g.respRaw = rv;
+    });
+    const all = allMuebles();
+    order.forEach(g => {
+      const used = new Set();
+      g.rows.forEach(x => {
+        if (x.pos === null) return;
+        if (!Number.isInteger(x.pos) || x.pos < 1) { g.problems.push(`FILA ${x.line}: POSICIÓN "${x.posRaw}" NO VÁLIDA, SE ACOMODA EN LA SIGUIENTE LIBRE.`); x.pos = null; }
+        else if (used.has(x.pos)) { g.problems.push(`FILA ${x.line}: LA POSICIÓN ${x.pos} ESTÁ REPETIDA, SE ACOMODA EN LA SIGUIENTE LIBRE.`); x.pos = null; }
+        else used.add(x.pos);
+      });
+      let n = 1;
+      g.rows.forEach(x => { if (x.pos === null) { while (used.has(n)) n++; x.pos = n; used.add(n); } });
+      g.rows.sort((a, b) => a.pos - b.pos);
+      const seen = {};
+      g.rows.forEach(x => { if (seen[x.sku]) g.problems.push(`${x.sku} VIENE DOS VECES (POSICIONES ${seen[x.sku]} Y ${x.pos}).`); else seen[x.sku] = x.pos; });
+      g.lots = [...new Set(g.rows.map(x => x.lot))].sort(natural);
+      g.existing = all.find(m => m.dept === g.dept && up(m.name) === g.name) || null;
+      g.type = 'custom';
+      if (g.existing) { const f = findLayout(g.existing.id); g.type = (f && f.layout.type) || 'custom'; }
+      const cap = templateSize(g.type);
+      if (g.rows.length > cap) g.problems.push(`EL MUEBLE ES DE ${cap} POSICIONES Y EL ARCHIVO TRAE ${g.rows.length}: LAS QUE PASEN DE ${cap} NO SE ACOMODAN. DIVÍDELO (EJ. ${g.name} 1 Y ${g.name} 2).`);
+      if (g.respRaw) {
+        const u = findUserBy(g.respRaw);
+        if (u) { g.resp = u.id; g.respName = up(u.fullName); }
+        else g.problems.push(`RESPONSABLE "${g.respRaw}" NO EXISTE${(db.users || []).length ? '' : ' (O NO SE HAN CARGADO LOS USUARIOS)'}: NO SE ASIGNA.`);
+      }
+    });
+    const where = {};
+    order.forEach(g => g.rows.forEach(x => { (where[x.sku] = where[x.sku] || []).push(g.name); }));
+    const multi = Object.keys(where).filter(k => where[k].length > 1).map(k => `${k} ESTÁ EN ${where[k].join(' Y ')}`);
+    return { groups: order, multi };
+  }
+  function mueblePlanHtml() {
+    const p = st.mplan;
+    if (!p || !p.groups.length || !(importPreviewRows || []).length) return '';
+    const nNew = p.groups.filter(g => !g.existing).length, nUpd = p.groups.length - nNew;
+    return `<div class="alpha-mplan"><h4>MUEBLES QUE SE ARMAN CON ESTE ARCHIVO <span class="alpha-new">${LABEL}</span></h4>
+      <div class="notice">${nNew} MUEBLE(S) NUEVO(S) · ${nUpd} SE ACTUALIZA(N). SE APLICAN AL PULSAR CONFIRMAR IMPORTACIÓN.</div>
+      <div class="tablewrap"><table><thead><tr><th>ESTADO</th><th>DEPTO.</th><th>MUEBLE</th><th>POS.</th><th>LOTES QUE TRAE</th><th>RESPONSABLE</th></tr></thead><tbody>${p.groups.map(g => `<tr>
+        <td><span class="pill ${g.existing ? 'yellow' : 'green'}">${g.existing ? 'SE ACTUALIZA' : 'NUEVO'}</span></td><td>${esc(g.dept)}</td><td><strong>${esc(g.name)}</strong></td><td>${g.rows.length}</td><td>${esc(g.lots.join(' + '))}</td>
+        <td>${g.respName ? esc(g.respName) : (g.existing && g.existing.ownerName ? esc(g.existing.ownerName) + ' <small>(SE CONSERVA)</small>' : '—')}</td></tr>
+        ${g.problems.length ? `<tr><td></td><td colspan="5"><div class="notice alpha-warn">${g.problems.map(esc).join('<br>')}</div></td></tr>` : ''}`).join('')}</tbody></table></div>
+      ${p.multi.length ? `<details class="alpha-nolay"><summary>${p.multi.length} ARTÍCULO(S) EN MÁS DE UN MUEBLE (REVISA SI ES CORRECTO)</summary><div class="footnote">${p.multi.map(esc).join('<br>')}</div></details>` : ''}
+      <div class="muted">LOS MUEBLES NUEVOS SE CREAN COMO "PERSONALIZADO" SIN FOTO: LA FOTO Y EL ACOMODO DE LOS CÍRCULOS SE AJUSTAN DESPUÉS EN LAYOUTS. A LOS QUE YA EXISTEN SE LES CONSERVA LA FOTO, EL TIPO, LOS CONTEOS Y EL RESPONSABLE (SI LA COLUMNA VIENE VACÍA).</div></div>`;
+  }
+  function applyMueblePlan(plan) {
+    let made = 0, changed = 0;
+    const stamp = Date.now();
+    plan.groups.forEach((g, gi) => {
+      const raw = g.rows.map(x => ({ pos: x.pos, sku: x.sku, name: x.name }));
+      if (g.existing) {
+        const f = findLayout(g.existing.id);
+        if (!f) return;
+        const old = {};
+        (f.layout.items || []).forEach(it => { old[Number(it.pos)] = it; });
+        raw.forEach(x => { const o = old[x.pos]; if (o) { x.x = o.x; x.y = o.y; x.side = o.side; } });
+        f.layout.items = buildTemplateItems(f.layout.type || 'custom', raw);
+        if (g.resp) { f.layout.owner = g.resp; f.layout.ownerName = g.respName; }
+        changed++;
+      } else {
+        const home = (db.lots || []).find(l => up(l.dept) === g.dept && up(l.name) === g.lots[0]);
+        if (!home) return;
+        const ly = { id: `layout-${stamp}-${gi}`, name: g.name, type: 'custom', furnitureId: `MUEBLE-${stamp}-${gi}`, originalImage: '', image: '',
+          crop: { left: 0, top: 0, right: 100, bottom: 100, zoom: 1, panX: 0, panY: 0 }, items: buildTemplateItems('custom', raw) };
+        if (g.resp) { ly.owner = g.resp; ly.ownerName = g.respName; }
+        (home.layouts = home.layouts || []).push(ly);
+        made++;
+      }
+    });
+    db.moves.push({ id: stamp + 1, type: 'MUEBLES DESDE CATÁLOGO', detail: `NUEVOS: ${made}, ACTUALIZADOS: ${changed}`, at: new Date().toISOString(), user: up(db.user) });
+    save(); render();
+    toast(`CATÁLOGO IMPORTADO · MUEBLES NUEVOS: ${made}, ACTUALIZADOS: ${changed}.`);
+  }
+  /** Layouts › tabla (un mueble): corrige el 0 y NO crea artículos que no están en el catálogo. */
+  function fixLayoutSkus(items) {
+    const idx = C.skuIndex(db.products);
+    const have = new Set((db.products || []).map(p => up(p.sku)));
+    const missing = [];
+    let fixed = 0;
+    (items || []).forEach(x => {
+      if (!x.sku || x.sku.startsWith('PENDIENTE-') || have.has(x.sku)) return;
+      const res = C.resolveSku(x.sku, idx);
+      if (res.sku) {
+        x.sku = res.sku; fixed++;
+        const p = db.products.find(q => up(q.sku) === res.sku);
+        if (p && (!x.name || /^POSICI/.test(x.name))) x.name = up(p.name);
+        return;
+      }
+      missing.push(`POS. ${x.pos}: ${x.sku}`);
+    });
+    if (fixed) setTimeout(() => toast(fixed + ' CÓDIGO(S) CORREGIDOS POR EL 0 INICIAL.'), 1800);
+    if (missing.length) alert(`ESTOS SKU NO ESTÁN EN EL CATÁLOGO Y NO SE CREARON (${missing.length}):\n\n${missing.join('\n')}\n\nQUEDAN EN EL MUEBLE PARA QUE LOS REVISES: AGRÉGALOS AL CATÁLOGO O CORRIGE EL CÓDIGO EN EL EDITOR.`);
+  }
+
+  /* ------------------------ ALPHA 1.2.1 · tarjetas plegables ------------------------ */
+  const FOLD_KEY = 'suc301.alpha.fold';
+  function foldGet() { try { return JSON.parse(localStorage.getItem(FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function foldPut(o) { try { localStorage.setItem(FOLD_KEY, JSON.stringify(o)); } catch (e) { /* sin almacenamiento */ } }
+  function ownText(h) {
+    let t = '';
+    h.childNodes.forEach(n => { if (n.nodeType === 3) t += n.textContent; });
+    return up(t || h.textContent);
+  }
+  function foldKey(h) { return page + '|' + ownText(h).replace(/\([^)]*\)/g, '').replace(/\d+/g, '#').replace(/[▸▾]/g, '').replace(/\s+/g, ' ').trim().slice(0, 70); }
+  function foldable(card) {
+    if (card.classList.contains('alpha-sync') || card.classList.contains('alpha-nofold')) return null;
+    if (card.parentElement && card.parentElement.closest('.card')) return null;
+    if (card.querySelector('#countArea')) return null;          // checklist: los círculos siempre a la vista
+    if (card.children.length < 2) return null;
+    const head = card.firstElementChild;
+    const h = head.tagName === 'H3' ? head : head.querySelector('h3');
+    if (!h) return null;
+    if (/^DETALLE INVENTARIO F/.test(ownText(h).trim())) return null;   // captura de un inventario abierto
+    return { head, h };
+  }
+  function pendingIn(card) {
+    const rows = new Set();
+    card.querySelectorAll('.pill.red').forEach(p => { const tr = p.closest('tr'); if (tr) rows.add(tr); });
+    return rows.size + card.querySelectorAll('.alpha-warn').length;
+  }
+  function applyFolds() {
+    const view = document.getElementById('view');
+    if (!view || db.loggedOut) return;
+    const state = foldGet();
+    const cards = [];
+    view.querySelectorAll('.card').forEach(card => {
+      const f = foldable(card);
+      if (!f) return;
+      const key = foldKey(f.h);
+      const closed = state[key] ? state[key] !== 'open' : state.__default !== 'open';
+      card.classList.add('alpha-fold');
+      card.classList.toggle('alpha-closed', closed);
+      card.dataset.foldKey = key;
+      f.head.classList.add('alpha-fold-head');
+      if (!f.h.querySelector('.alpha-arrow')) f.h.insertAdjacentHTML('afterbegin', '<span class="alpha-arrow"></span>');
+      const n = pendingIn(card);
+      let b = f.h.querySelector('.alpha-pend');
+      if (n && !b) { f.h.insertAdjacentHTML('beforeend', `<span class="alpha-pend">${n} ⚠</span>`); }
+      f.head.onclick = ev => {
+        if (ev.target.closest('button, select, input, textarea, a, label')) return;
+        const s = foldGet(), now = card.classList.toggle('alpha-closed');
+        s[key] = now ? 'closed' : 'open';
+        foldPut(s);
+      };
+      cards.push(card);
+    });
+    const bar = view.querySelector('.alpha-foldbar');
+    if (cards.length >= 2 && !bar) {
+      const html = `<div class="alpha-foldbar"><button type="button" class="btn small secondary" onclick="Alpha.foldAll(false)">▾ ABRIR TODO</button><button type="button" class="btn small secondary" onclick="Alpha.foldAll(true)">▸ CERRAR TODO</button></div>`;
+      const head = view.querySelector('.pagehead');
+      if (head) head.insertAdjacentHTML('afterend', html); else view.insertAdjacentHTML('afterbegin', html);
+    }
+  }
+  function foldAll(close) {
+    const s = foldGet();
+    document.querySelectorAll('#view .card.alpha-fold').forEach(c => {
+      c.classList.toggle('alpha-closed', close);
+      s[c.dataset.foldKey] = close ? 'closed' : 'open';
+    });
+    foldPut(s);
   }
 
   return {
@@ -1409,6 +1632,7 @@ const Alpha = (function () {
     noMovementTab, scoresTab, onReportTab, nomoveLoad, exportNomove, loadHistory, exportScores,
     layoutsForLot, deptMuebles, renderMueblePicker, openSessionFor, _sessionCounted: sessionCounted,
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
+    fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
   };
 })();

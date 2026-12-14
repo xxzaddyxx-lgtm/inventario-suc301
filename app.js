@@ -2005,7 +2005,7 @@ function admin() {
     </div>
 
     <div class="card section"><h3>IMPORTAR CATÁLOGO DESDE EXCEL / CSV CON VISTA PREVIA</h3>
-      <div class="sub">COLUMNAS SOPORTADAS: <strong>SKU</strong>, <strong>DESCRIPCIÓN</strong>, <strong>DEPARTAMENTO</strong>, <strong>LOTE</strong>, <strong>META</strong>, <strong>MÍNIMO</strong>, <strong>MÁXIMO</strong>, <strong>PISO</strong>, <strong>BODEGA</strong>.</div>
+      <div class="sub">COLUMNAS SOPORTADAS: <strong>SKU</strong>, <strong>DESCRIPCIÓN</strong>, <strong>DEPARTAMENTO</strong>, <strong>LOTE</strong>, <strong>META</strong>, <strong>MÍNIMO</strong>, <strong>MÁXIMO</strong>, <strong>PISO</strong>, <strong>BODEGA</strong>. OPCIONALES PARA ARMAR MUEBLES: <strong>MUEBLE</strong>, <strong>POSICION</strong>, <strong>RESPONSABLE</strong> (USUARIO DEL EMPLEADO).</div>
       <div class="actions" style="margin-top:10px">
         <input id="catalogImportFile" type="file" accept=".xlsx,.xls,.csv,.txt" onchange="previewCatalogImport()">
         <select id="importDuplicateMode" style="padding:8px;border:1px solid #d7e1da;border-radius:8px">
@@ -2665,7 +2665,8 @@ async function createLayoutFromFiles() {
   }
 
   const items = buildTemplateItems(layoutType, parsedItems);
-  items.forEach(x => {
+  if (window.Alpha) Alpha.fixLayoutSkus(items); // [ALPHA 1.2.1] corrige el 0 y NO crea artículos nuevos (los marca)
+  else items.forEach(x => {
     if (x.sku && !x.sku.startsWith('PENDIENTE-')) {
       const p = db.products.find(pr => pr.sku === x.sku);
       if (!p) db.products.push({ sku: x.sku, name: x.name || `PRODUCTO ${x.sku}`, dept: lot.dept, lot: lot.name, goal: 1, active: true, floor: 0, warehouse: 0 });
