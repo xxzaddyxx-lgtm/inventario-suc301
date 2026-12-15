@@ -821,13 +821,15 @@ function attentionTable() {
 function checklist() {
   const depts = getSortedDepts(false);
   if (!depts.includes(selectedDept)) selectedDept = depts[0] || '';
-  const deptMuebles = window.Alpha ? Alpha.deptMuebles(selectedDept) : [];   // [ALPHA 1.2] navegación por mueble
-  if (!deptMuebles.some(x => x.id === selectedLayoutId)) selectedLayoutId = deptMuebles[0]?.id || null;
+  const deptLots = getSortedLots(selectedDept, false);
+  if (!deptLots.some(l => l.id === selectedLotId)) selectedLotId = deptLots[0]?.id || null;
+  const curLot = deptLots.find(l => l.id === selectedLotId);
+  if (!curLot?.layouts?.some(x => x.id === selectedLayoutId)) selectedLayoutId = curLot?.layouts?.[0]?.id || null;
 
   const q = up(checklistSearch);
   const quickMatches = q ? getFilteredProducts({ search: q }).slice(0, 10) : [];
 
-  return head('CHECKLIST / EXHIBICIÓN', 'NAVEGA POR DEPARTAMENTO Y MUEBLE. CADA MUEBLE MUESTRA LOS LOTES QUE TRAE. CADA TOQUE SUMA UNA PIEZA.') +
+  return head('CHECKLIST / EXHIBICIÓN', 'NAVEGA POR DEPARTAMENTO, LOTE Y LAYOUT EN ORDEN ALFABÉTICO. CADA TOQUE SUMA UNA PIEZA.') +
     renderScanBar('checklist') +
     `<div class="card">
       <div class="field" style="margin-top:0"><label>BUSCADOR RÁPIDO EN EXHIBICIÓN (SKU, ARTÍCULO O LOTE)</label>
@@ -837,44 +839,40 @@ function checklist() {
       ${q ? `<div class="notice">COINCIDENCIAS (${quickMatches.length}): ${quickMatches.length
         ? quickMatches.map(m => `<button type="button" class="btn small secondary" style="margin:2px" onclick="applyQuickScan('${esc(m.sku)}','checklist')">${esc(m.sku)} · ${esc(m.name)} (${esc(m.dept)} / ${esc(m.lot)})</button>`).join('')
         : 'SIN COINCIDENCIAS EN CATÁLOGO.'}</div>` : ''}
-      <div class="breadcrumb">DEPARTAMENTOS <span>›</span> MUEBLES <span>›</span> LOTES DEL MUEBLE</div>
+      <div class="breadcrumb">DEPARTAMENTOS <span>›</span> LOTES <span>›</span> LAYOUTS</div>
       <h3>1. SELECCIONA UN DEPARTAMENTO</h3>
-      <div class="dept-grid">${depts.map(d => `<button type="button" class="navtile ${d === selectedDept ? 'active' : ''}" onclick="selectDept('${esc(d)}')"><strong>${esc(d)}</strong><small>${window.Alpha ? Alpha.deptMuebles(d).length + ' MUEBLES · ' : ''}${getSortedLots(d, false).length} LOTES</small></button>`).join('')}</div>
+      <div class="dept-grid">${depts.map(d => `<button type="button" class="navtile ${d === selectedDept ? 'active' : ''}" onclick="selectDept('${esc(d)}')"><strong>${esc(d)}</strong><small>${getSortedLots(d, false).length} LOTES</small></button>`).join('')}</div>
+      <div class="section"><h3>2. LOTES DE ${esc(selectedDept)}</h3>
+      <div class="lot-grid">${deptLots.map(l => `<button type="button" class="navtile ${l.id === selectedLotId ? 'active' : ''}" onclick="selectLot('${esc(l.id)}')"><strong>${esc(l.name)}</strong><small>${l.layouts.length} LAYOUTS</small></button>`).join('') || '<div class="empty">ESTE DEPARTAMENTO AÚN NO TIENE LOTES.</div>'}</div></div>
       <div class="section" id="layoutPicker">${renderLayoutPicker()}</div>
       <div class="section" id="countArea"></div>
       <div class="section" id="countsList"></div>
     </div>`;
 }
 
-/** [ALPHA 1.2] Muebles de un lote: los suyos + los de otros lotes del mismo departamento que tienen artículos de este lote. */
-function lotLayouts(lot) { return window.Alpha ? Alpha.layoutsForLot(lot) : (lot?.layouts || []); }
-/** [ALPHA 1.2] Busca un mueble en cualquier lote: { lot (lote donde vive), layout }. */
-function findLayoutAnyLot(id) { for (const l of db.lots) { const ly = (l.layouts || []).find(x => x.id === id); if (ly) return { lot: l, layout: ly }; } return null; }
 function renderLayoutPicker() {
-  if (window.Alpha) return Alpha.renderMueblePicker(); // [ALPHA 1.2] DEPARTAMENTO › MUEBLE › LOTES
   const lot = db.lots.find(x => x.id === selectedLotId);
   if (!lot) return '<div class="empty">SELECCIONA UN LOTE.</div>';
-  const layouts = [...lotLayouts(lot)].sort((a, b) => cmpAlpha(a.name, b.name));
+  const layouts = [...lot.layouts].sort((a, b) => cmpAlpha(a.name, b.name));
   return `<h3>3. LAYOUTS DE ${esc(lot.name)}</h3>
-    <div class="layout-grid">${layouts.map(l => `<button type="button" class="navtile ${l.id === selectedLayoutId ? 'active' : ''}" onclick="selectLayout('${esc(l.id)}')"><strong>${esc(l.name)}</strong><small>${up(l.type || 'CUSTOM')} · ${l.items.length} POS.${l._sharedFrom ? ' · COMPARTIDO CON ' + esc(l._sharedFrom) : ''}</small></button>`).join('') || '<div class="empty">ESTE LOTE TODAVÍA NO TIENE LAYOUTS. PUEDES HACER INVENTARIOS FÍSICOS EN EL MÓDULO INVENTARIOS.</div>'}</div>
+    <div class="layout-grid">${layouts.map(l => `<button type="button" class="navtile ${l.id === selectedLayoutId ? 'active' : ''}" onclick="selectLayout('${esc(l.id)}')"><strong>${esc(l.name)}</strong><small>${up(l.type || 'CUSTOM')} · ${l.items.length} POS.</small></button>`).join('') || '<div class="empty">ESTE LOTE TODAVÍA NO TIENE LAYOUTS. PUEDES HACER INVENTARIOS FÍSICOS EN EL MÓDULO INVENTARIOS.</div>'}</div>
     ${layouts.length ? `<button type="button" class="btn" onclick="startSelectedCount()">INICIAR / CONTINUAR CONTEO</button>` : ''}`;
 }
 
-function selectDept(d) { selectedDept = up(d); const lot = getSortedLots(selectedDept, false)[0]; selectedLotId = lot?.id || null; selectedLayoutId = (window.Alpha ? Alpha.deptMuebles(selectedDept)[0]?.id : lotLayouts(lot)[0]?.id) || null; render(); }
-function selectLot(id) { selectedLotId = id; const lot = db.lots.find(l => l.id === id); selectedLayoutId = lotLayouts(lot)[0]?.id || null; render(); }
+function selectDept(d) { selectedDept = up(d); const lot = getSortedLots(selectedDept, false)[0]; selectedLotId = lot?.id || null; selectedLayoutId = lot?.layouts?.[0]?.id || null; render(); }
+function selectLot(id) { selectedLotId = id; const lot = db.lots.find(l => l.id === id); selectedLayoutId = lot?.layouts?.[0]?.id || null; render(); }
 function selectLayout(id) { selectedLayoutId = id; const picker = document.getElementById('layoutPicker'); if (picker) picker.innerHTML = renderLayoutPicker(); }
 
 function startSelectedCount() {
-  const home = findLayoutAnyLot(selectedLayoutId); // [ALPHA 1.2] el conteo se guarda con el lote donde vive el mueble
-  const lot = home?.lot;
-  const layout = home?.layout;
+  const lot = db.lots.find(x => x.id === selectedLotId);
+  const layout = lot?.layouts?.find(x => x.id === selectedLayoutId);
   if (!layout) return toast('PRIMERO CREA O SELECCIONA UN LAYOUT.');
   let c = db.counts.find(x => x.layoutId === layout.id && up(x.status) !== 'COMPLETADO'); // [CORRECCIÓN E1]
   if (!c) {
     c = {
       id: Date.now(), dept: up(lot.dept), lotId: lot.id, lotName: up(lot.name),
       layoutId: layout.id, layoutName: up(layout.name), type: layout.type || 'custom',
-      status: 'EN PROCESO', created: new Date().toISOString(), entries: {}, owner: up(db.user), flow: 'inv'
+      status: 'EN PROCESO', created: new Date().toISOString(), entries: {}, owner: up(db.user)
     };
     db.counts.push(c); save();
   }
@@ -909,7 +907,7 @@ function drawCount(id) {
     </div>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>POS.</th><th>LADO / TIPO</th><th>SKU</th><th>DESCRIPCIÓN</th><th>SEMBRADO</th><th>CONTEO ACTUAL</th><th>STOCK BODEGA</th><th>OBSERVACIÓN (OPCIONAL)</th></tr></thead>
+        <thead><tr><th>POS.</th><th>LADO / TIPO</th><th>SKU</th><th>DESCRIPCIÓN</th><th>SEMBRADO</th><th>CONTEO ACTUAL</th><th>STOCK BODEGA</th><th>OBSERVACIÓN (SI ES 0)</th></tr></thead>
         <tbody>${layout.items.map(p => {
           const entry = c.entries[p.pos];
           const q = entry?.qty ?? 0;
@@ -928,7 +926,7 @@ function drawCount(id) {
               <button type="button" onclick="adjustCustom(${id},${p.pos},1)">+</button>
             </div></td>
             <td><span class="stock-ref"><strong>${wh}</strong>PZ</span></td>
-            <td><input type="text" placeholder="OPCIONAL" value="${esc(up(entry?.note || ''))}" onchange="setEntryNote(${id},${p.pos},this.value)"></td>
+            <td><input type="text" placeholder="${q === 0 ? 'REQUERIDA PARA 0' : 'OPCIONAL'}" value="${esc(up(entry?.note || ''))}" onchange="setEntryNote(${id},${p.pos},this.value)"></td>
           </tr>`;
         }).join('')}</tbody>
       </table>
@@ -1020,7 +1018,9 @@ function finishCount(id) {
         note: String(e.note || '').trim()
       }));
 
-  // [ALPHA 1.2] La observación en posiciones con 0 es opcional (antes era obligatoria).
+  if (allPositions.some(item => item.qty === 0 && !item.note)) {
+    return toast('AGREGA UNA OBSERVACIÓN EN TODAS LAS POSICIONES CON CANTIDAD 0 ANTES DE FINALIZAR.');
+  }
 
   c.status = 'COMPLETADO'; c.closed = new Date().toISOString();
   // [CORRECCIÓN E5] Si un SKU aparece en varias posiciones del mueble, se suman sus piezas.
@@ -1565,9 +1565,7 @@ function reports() {
     ['resupply', `RESURTIDOS PEND. (${pendingOrders.length})`],
     ['intelisis', `DIF. VS INTELISIS (${intelisisDiffs.filter(x => x.diff !== 0).length})`],
     ['activity', `ACTIVIDAD USUARIOS (${db.moves.length})`],
-    ['kardex', `KARDEX (SERVIDOR)`],
-    ['nomove', `SIN MOVIMIENTO`],
-    ['scores', `PUNTAJES DE ORDEN`]
+    ['kardex', `KARDEX (SERVIDOR)`]
   ];
 
   let tabContent = '';
@@ -1599,10 +1597,6 @@ function reports() {
         <td><input type="number" min="0" step="1" value="${p.intQty}" style="width:75px;padding:5px" onchange="setIntelisisQty('${esc(p.sku)}',this.value)"></td>
         <td><span class="pill ${p.diff === 0 ? 'green' : (p.diff < 0 ? 'red' : 'yellow')}">${p.diff > 0 ? '+' + p.diff : p.diff}</span></td>
       </tr>`).join('')}</tbody></table></div>`;
-  } else if (reportTab === 'nomove') {
-    tabContent = window.Alpha ? Alpha.noMovementTab() : '';
-  } else if (reportTab === 'scores') {
-    tabContent = window.Alpha ? Alpha.scoresTab() : '';
   } else if (reportTab === 'kardex') {
     tabContent = `<div class="notice">KARDEX CENTRAL EN GOOGLE SHEETS: CADA CAMBIO DE EXISTENCIA CON USUARIO, FECHA, UBICACIÓN, EXISTENCIA ANTERIOR Y POSTERIOR. REQUIERE CONEXIÓN. FILTRA POR SKU CON EL BUSCADOR.</div>
       <div class="actions" style="margin-bottom:12px"><button type="button" class="btn secondary small" onclick="loadKardex()">${kardexLoading ? 'CARGANDO…' : 'ACTUALIZAR KARDEX'}</button></div>
@@ -1641,7 +1635,7 @@ function setReportFilter(key, val) {
   if (key === 'dept') reportFilters.lot = '';
   render();
 }
-function setReportTab(t) { reportTab = t; render(); if (t === 'kardex' && !kardexRows.length && !kardexLoading) loadKardex(); if (window.Alpha) Alpha.onReportTab(t); }
+function setReportTab(t) { reportTab = t; render(); if (t === 'kardex' && !kardexRows.length && !kardexLoading) loadKardex(); }
 let kardexRows = [];
 let kardexLoading = false;
 async function loadKardex() {
@@ -1906,10 +1900,6 @@ function savePinMerchandise(pos, advanceNext = false) {
   const goal = Math.max(0, Number(document.getElementById('pinAssignGoal')?.value ?? 1) || 0);
 
   if (!sku) return toast('ESCRIBE O ESCANEA UN SKU PARA ASIGNAR A ESTA POSICIÓN.');
-  const deptProd = db.products.find(p => up(p.sku) === sku); // [ALPHA 1.2] un mueble solo lleva artículos de su departamento
-  if (deptProd && up(deptProd.dept) && up(deptProd.dept) !== up(lotInfo.lot.dept)) {
-    return toast(`${sku} ES DE ${up(deptProd.dept)}: UN MUEBLE SOLO PUEDE TENER ARTÍCULOS DE ${up(lotInfo.lot.dept)}.`);
-  }
 
   const item = layout.items.find(it => Number(it.pos) === Number(pos));
   if (item) {
@@ -1982,7 +1972,7 @@ function admin() {
             <div class="field"><label>USUARIO (LOGIN)</label><input id="uUsername" placeholder="EJ. OPERADOR1"></div>
             <div class="field"><label>NOMBRE COMPLETO</label><input id="uFullName" placeholder="EJ. CARLOS PÉREZ"></div>
             <div class="field"><label>CONTRASEÑA TEMPORAL (VACÍO = NO CAMBIAR)</label><input id="uPassword" type="password" autocomplete="new-password" placeholder="EL USUARIO LA CAMBIARÁ AL ENTRAR"></div>
-            <div class="field"><label>ROL</label><select id="uRole"><option value="EMPLEADO">EMPLEADO</option><option value="SUPERVISOR">SUPERVISOR (SOLO CONSULTA)</option><option value="ADMIN">ADMINISTRADOR</option></select></div>
+            <div class="field"><label>ROL</label><select id="uRole"><option value="EMPLEADO">EMPLEADO</option><option value="ADMIN">ADMINISTRADOR</option></select></div>
           </div>
           <label style="font-size:12px;font-weight:700;color:#46554e">PERMISOS POR MÓDULO:</label>
           <div class="perm-grid">${ALL_MODULES.map(m => `<label class="perm-item"><input type="checkbox" class="u-perm-chk" value="${m}" checked> ${up(m)}</label>`).join('')}</div>
@@ -2005,7 +1995,7 @@ function admin() {
     </div>
 
     <div class="card section"><h3>IMPORTAR CATÁLOGO DESDE EXCEL / CSV CON VISTA PREVIA</h3>
-      <div class="sub">COLUMNAS SOPORTADAS: <strong>SKU</strong>, <strong>DESCRIPCIÓN</strong>, <strong>DEPARTAMENTO</strong>, <strong>LOTE</strong>, <strong>META</strong>, <strong>MÍNIMO</strong>, <strong>MÁXIMO</strong>, <strong>PISO</strong>, <strong>BODEGA</strong>. OPCIONALES PARA ARMAR MUEBLES: <strong>MUEBLE</strong>, <strong>POSICION</strong>, <strong>RESPONSABLE</strong> (USUARIO DEL EMPLEADO).</div>
+      <div class="sub">COLUMNAS SOPORTADAS: <strong>SKU</strong>, <strong>DESCRIPCIÓN</strong>, <strong>DEPARTAMENTO</strong>, <strong>LOTE</strong>, <strong>META</strong>, <strong>MÍNIMO</strong>, <strong>MÁXIMO</strong>, <strong>PISO</strong>, <strong>BODEGA</strong>.</div>
       <div class="actions" style="margin-top:10px">
         <input id="catalogImportFile" type="file" accept=".xlsx,.xls,.csv,.txt" onchange="previewCatalogImport()">
         <select id="importDuplicateMode" style="padding:8px;border:1px solid #d7e1da;border-radius:8px">
@@ -2226,9 +2216,8 @@ async function saveUserAccount() {
   const username = up(document.getElementById('uUsername').value);
   const fullName = up(document.getElementById('uFullName').value || username);
   const password = document.getElementById('uPassword').value.trim();
-  const roleSel = up(document.getElementById('uRole').value);
-  const role = ['ADMIN', 'SUPERVISOR'].includes(roleSel) ? roleSel : 'EMPLEADO';
-  const permissions = role === 'SUPERVISOR' ? ['dashboard'] : Array.from(document.querySelectorAll('.u-perm-chk:checked')).map(el => el.value);
+  const role = up(document.getElementById('uRole').value) === 'ADMIN' ? 'ADMIN' : 'EMPLEADO';
+  const permissions = Array.from(document.querySelectorAll('.u-perm-chk:checked')).map(el => el.value);
   if (!username) return toast('ESCRIBE EL NOMBRE DE USUARIO.');
   if (!permissions.length) return toast('SELECCIONA AL MENOS UN MÓDULO.');
   try {
@@ -2665,8 +2654,7 @@ async function createLayoutFromFiles() {
   }
 
   const items = buildTemplateItems(layoutType, parsedItems);
-  if (window.Alpha) Alpha.fixLayoutSkus(items); // [ALPHA 1.2.1] corrige el 0 y NO crea artículos nuevos (los marca)
-  else items.forEach(x => {
+  items.forEach(x => {
     if (x.sku && !x.sku.startsWith('PENDIENTE-')) {
       const p = db.products.find(pr => pr.sku === x.sku);
       if (!p) db.products.push({ sku: x.sku, name: x.name || `PRODUCTO ${x.sku}`, dept: lot.dept, lot: lot.name, goal: 1, active: true, floor: 0, warehouse: 0 });
