@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f8f2f2"/>
+      <stop offset=".45" stop-color="#f6e3dc"/>
+      <stop offset=".78" stop-color="#f5c2ab"/>
+      <stop offset="1" stop-color="#f0a58c"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9a7a2"/>
+      <stop offset=".5" stop-color="#d47f87"/>
+      <stop offset="1" stop-color="#b9566a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff6ea" stop-opacity=".95"/>
+      <stop offset=".45" stop-color="#ffe0c8" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ffd3b8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#a50d1b"/>
+      <stop offset="1" stop-color="#d7192a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <!-- sol -->
+  <circle cx="1185" cy="705" r="230" fill="url(#glow)"/>
+  <path d="M1105 705a80 80 0 0 1 160 0z" fill="#fff8f0"/>
+  <!-- montañas -->
+  <path d="M330 712 L420 676 L470 688 L540 650 L600 640 L640 652 L700 630 L760 646 L820 640 L880 664 L960 668 L1020 690 L1080 712 Z" fill="#9b3445" opacity=".92"/>
+  <path d="M520 712 L600 684 L680 690 L760 670 L860 688 L940 700 L1000 712 Z" fill="#83283a" opacity=".55"/>
+  <!-- mar -->
+  <rect y="708" width="1600" height="192" fill="url(#sea)"/>
+  <g stroke="#ffe9dc" stroke-linecap="round" opacity=".75">
+    <path d="M1130 724h110M1100 742h170M1145 760h80M1080 780h210M1125 800h120M1060 822h250" stroke-width="5"/>
+    <path d="M300 740h90M520 760h140M760 735h70M840 790h120M420 812h160M650 840h110" stroke-width="3" opacity=".5"/>
+  </g>
+  <!-- costa y matorrales -->
+  <path d="M0 760 C120 740 230 760 330 800 C420 836 470 870 520 900 L0 900 Z" fill="#7a1d2b"/>
+  <g fill="#86222f" transform="translate(110 0)">
+    <path d="M40 760c10-40 30-60 22-90 18 22 14 52 4 90zM70 765c18-30 40-44 42-74 10 26-6 52-26 76zM20 770c-8-30-2-50-14-72 20 14 26 42 22 72z"/>
+    <path d="M330 790c6-28 24-44 20-70 14 20 8 46-6 72zM360 796c14-22 34-30 40-54 4 22-10 42-30 58zM300 800c-4-22 2-40-6-58 14 12 18 34 14 58z"/>
+  </g>
+  <!-- saguaro -->
+  <g fill="#7b1c2a" transform="translate(150 120) scale(.85)">
+    <rect x="175" y="400" width="54" height="400" rx="27"/>
+    <path d="M178 610 H140 a26 26 0 0 1 -26 -26 V500 a20 20 0 0 1 40 0 V570 H178 Z"/>
+    <path d="M226 560 H262 V470 a20 20 0 0 1 40 0 V560 a40 40 0 0 1 -40 40 H226 Z"/>
+    <path d="M120 690 h-22 a18 18 0 0 1 -18 -18 v-50 a14 14 0 0 1 28 0 v40 h12 z" opacity=".9"/>
+  </g>
+  <!-- cola de ballena -->
+  <g transform="translate(-170 0)">
+  <g fill="#7b1c2a">
+    <path d="M1390 772 C1388 720 1402 690 1424 660 C1396 646 1372 618 1366 584 C1390 596 1420 600 1446 624 C1460 596 1492 578 1530 576 C1522 612 1496 640 1462 656 C1474 690 1474 730 1460 772 Z"/>
+  </g>
+  <g fill="none" stroke="#fff4ee" stroke-width="4" stroke-linecap="round" opacity=".9">
+    <path d="M1360 770c18-14 30-30 34-52M1474 768c-12-16-18-36-16-56M1340 780c40-8 120-8 170 0"/>
+    <path d="M1372 748c-14-20-18-36-14-50M1478 744c14-16 20-30 18-46" stroke-width="3" opacity=".7"/>
+  </g>
+  </g>
+  <!-- franjas rojas -->
+  <path d="M0 0 H900 C640 40 330 90 0 210 Z" fill="url(#red)"/>
+  <path d="M0 214 C300 100 600 46 900 2" fill="none" stroke="#fff" stroke-width="5" opacity=".9"/>
+  <path d="M0 236 C320 120 640 60 980 6" fill="none" stroke="#d7192a" stroke-width="3" opacity=".6"/>
+  <path d="M0 900 V840 C320 900 800 900 1100 860 C1300 832 1460 790 1600 740 V900 Z" fill="url(#red)"/>
+  <path d="M0 832 C320 892 800 892 1100 852 C1300 824 1460 782 1600 732" fill="none" stroke="#fff" stroke-width="5" opacity=".95"/>
+</svg>

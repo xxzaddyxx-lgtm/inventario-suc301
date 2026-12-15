@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.3 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.3.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -343,7 +343,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.3';
+  const LABEL = 'ALPHA 1.3.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -383,7 +383,7 @@ const Alpha = (function () {
   function scopeMuebles() { const mine = mineIds(); const all = allMuebles(); return mine.length && !isAdm() && !isSup() ? all.filter(m => mine.includes(m.id)) : all; }
 
   /* ---------------------------------- solo consulta (SUPERVISOR) ---------------------------------- */
-  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose)|showCounts|closeSideMenu|logoutSession|syncNow/;
+  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose|faultFromList)|showCounts|closeSideMenu|logoutSession|syncNow/;
   function applyReadOnly() {
     if (!isSup() || db.loggedOut || document.body.classList.contains('login-mode')) return;
     document.querySelectorAll('#view button, #view input, #view select, #view textarea, #alphaModal button, #alphaModal input, #alphaModal select, #alphaModal textarea').forEach(el => {
@@ -1015,6 +1015,10 @@ const Alpha = (function () {
       <h4>REPORTE SEMANAL</h4>
       <div class="muted">CADA LUNES A LAS 7:00 (HORA DE LA PAZ, BCS) SE GUARDA EN DRIVE, CARPETA "INVENTARIO SUC 301 · REPORTES", CON FALTANTES, EXCEDENTES, DIFERENCIAS CONTRA INTELISIS, MOVIMIENTOS DE LA SEMANA Y PUNTAJES. SI EVALUASTE TARDE, GENÉRALO DE NUEVO.</div>
       <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.weeklyNow()">GENERAR REPORTE DE LA SEMANA PASADA AHORA</button></div>
+      <h4>CORREGIR CÓDIGOS SIN 0 (SEGÚN LOS MUEBLES)</h4>
+      <div class="muted">SI EXCEL LE QUITÓ EL 0 A UN CÓDIGO DEL CATÁLOGO, PERO EL MUEBLE LO TIENE CON 0, EL ARTÍCULO PASA AL CÓDIGO CON 0 (CON SUS PIEZAS). ASÍ SE UNEN LOS CÍRCULOS DEL CHECKLIST Y LA LISTA DE INVENTARIOS. PRIMERO VES LA LISTA.</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.zeroFix(false)">REVISAR CÓDIGOS SIN 0</button></div>
+      ${zeroBlock()}
       <h4>UNIR DUPLICADOS</h4>
       <div class="muted">BUSCA ARTÍCULOS REPETIDOS (MISMO CÓDIGO CON Y SIN 0 INICIAL, O MISMA DESCRIPCIÓN Y LOTE). ELIGES EL CÓDIGO CORRECTO: LAS PIEZAS Y LAS POSICIONES DE LOS LAYOUTS PASAN A ÉL Y LOS DEMÁS SE DESACTIVAN (NO SE BORRAN). QUEDA EN EL KARDEX.</div>
       <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.findDuplicates()">BUSCAR DUPLICADOS</button></div>
@@ -1244,12 +1248,18 @@ const Alpha = (function () {
     renderPhysicalInventoryDetail = function (ses) {
       const info = sessionCounted(ses);
       let html = _detail(ses);
+      // [ALPHA 1.3.1] las mismas fallas que en los círculos
+      ses.items.forEach(it => {
+        const fc = listFaultCell(it.sku, ses.dept);
+        if (fc) html = html.replace(`<td>${esc(it.sku)}</td><td>${esc(it.name)}</td>`, `<td>${esc(it.sku)}</td><td>${esc(it.name)}${fc}</td>`);
+      });
       if (ses.applied || up(ses.status) === 'CERRADO') return html;
       ses.items.forEach(it => {
         const x = info.bySku[up(it.sku)];
         if (!x) return;
         const tag = `<br><small class="alpha-src">${x.src === 'checklist' ? '● CHECKLIST · ' + esc(x.muebles.join(', ')) + (x.pendingMuebles ? ` · FALTA CONTAR ${x.pendingMuebles} MUEBLE(S)` : '') : '✎ CAPTURADO EN LA LISTA'}</small>`;
-        html = html.replace(`<td>${esc(it.sku)}</td><td>${esc(it.name)}</td>`, `<td>${esc(it.sku)}</td><td>${esc(it.name)}${tag}</td>`);
+        const fc = listFaultCell(it.sku, ses.dept);
+        html = html.replace(`<td>${esc(it.sku)}</td><td>${esc(it.name)}${fc}</td>`, `<td>${esc(it.sku)}</td><td>${esc(it.name)}${fc}${tag}</td>`);
       });
       const note = `<div class="notice alpha-sync">UN SOLO CONTEO, DOS VISTAS: LO CONTADO EN LOS CÍRCULOS DEL CHECKLIST APARECE AQUÍ EN PISO, Y LO QUE CAPTURES AQUÍ MUEVE LOS CÍRCULOS.
         ${info.muebles ? `<strong>${info.muebles}</strong> MUEBLE(S) CONTADOS EN CHECKLIST · <strong>${info.fromChecklist}</strong> ARTÍCULO(S) DESDE CHECKLIST · ` : ''}<strong>${info.manual}</strong> CAPTURADO(S) EN LISTA.
@@ -1264,6 +1274,7 @@ const Alpha = (function () {
       const ok = _upd(invId, posKey, field, rawVal);
       if (!ok || !ses || !it) return ok;
       if (field === 'countedWarehouse') { it.whSrc = 'manual'; return ok; }
+      it.floorAt = new Date().toISOString();
       if (!pushListToCircles(ses, it, Number(rawVal))) it.floorSrc = 'manual';
       else it.floorSrc = 'checklist';
       save();
@@ -1304,8 +1315,9 @@ const Alpha = (function () {
         const c = db.counts.find(x => x.id === cid);
         if (!c) return;
         const skus = new Set(c.appliedSkus || []);
-        Object.values(c.entries || {}).forEach(e => { if (info.bySku[up(e.sku)]) skus.add(up(e.sku)); });
-        countSkus(c).forEach(sk => { if (info.bySku[sk]) skus.add(sk); });
+        const canon = canonFor(done.items.map(x => x.sku));   // [ALPHA 1.3.1] con o sin 0
+        Object.values(c.entries || {}).forEach(e => { if (info.bySku[canon(e.sku)]) { skus.add(up(e.sku)); skus.add(canon(e.sku)); } });
+        countSkus(c).forEach(sk => { if (info.bySku[canon(sk)]) { skus.add(sk); skus.add(canon(sk)); } });
         c.appliedSkus = [...skus]; c.appliedIn = (c.appliedIn || []).concat(ses.id);
       });
       save(); render();
@@ -1316,6 +1328,8 @@ const Alpha = (function () {
       _draw(id);
       const c = db.counts.find(x => x.id === id), area = document.getElementById('countArea');
       if (!c || !area) return;
+      const mm = findMueble(c.layoutId), zm = mm ? zeroMismatch(mm) : [];
+      if (zm.length) area.insertAdjacentHTML('afterbegin', `<div class="notice alpha-warn">⚠ ${zm.length} CÓDIGO(S) DE ESTE MUEBLE ESTÁN EN EL CATÁLOGO SIN SU 0 (EXCEL SE LO QUITÓ). LOS CÍRCULOS Y LA LISTA SE UNEN DE TODAS FORMAS${isAdm() ? `, PERO CORRÍGELOS PARA QUE QUEDE BIEN: <button type="button" class="btn small" onclick="go('admin');setTimeout(()=>Alpha.zeroFix(false),50)">CORREGIR CÓDIGOS SIN 0</button>` : '. AVÍSALE AL ADMINISTRADOR.'}</div>`);
       const ses = activeSessionFor(c.dept);
       const n = document.createElement('div');
       n.className = 'notice alpha-sync';
@@ -1418,8 +1432,16 @@ const Alpha = (function () {
    * Checklist: suma de las posiciones de los muebles (una posición cuenta si tiene captura o si su conteo ya se finalizó).
    * Lista: lo capturado a mano cuando el artículo no está en ningún mueble. Lo demás: no contado (no se toca).
    */
+  /** [ALPHA 1.3.1] código del mueble → código de la lista, aunque uno tenga 0 y el otro no. */
+  function canonFor(list) {
+    const exact = new Set(list.map(x => up(x)));
+    const z = {};
+    exact.forEach(k => { (z[C.zeroKey(k)] = z[C.zeroKey(k)] || []).push(k); });
+    return s => { const k = up(s); if (exact.has(k)) return k; const t = z[C.zeroKey(k)] || []; return t.length === 1 ? t[0] : k; };
+  }
   function sessionCounted(ses) {
     const inScope = new Set(ses.items.map(it => up(it.sku)));
+    const canon = canonFor(ses.items.map(it => it.sku));
     const bySku = {};
     const counts = [];
     let open = 0;
@@ -1429,25 +1451,27 @@ const Alpha = (function () {
       const items = home ? home.layout.items || [] : Object.entries(c.entries || {}).map(([pos, e]) => ({ pos: Number(pos), sku: e.sku }));
       let used = false;
       items.forEach(it => {
-        const sku = up(it.sku);
-        if (!inScope.has(sku) || (c.appliedSkus || []).includes(sku)) return;
+        const sku = canon(it.sku);
+        if (!inScope.has(sku) || (c.appliedSkus || []).includes(sku) || (c.appliedSkus || []).includes(up(it.sku))) return;
         const e = (c.entries || {})[it.pos];
         const counted = e || up(c.status) === 'COMPLETADO';
         const x = bySku[sku] = bySku[sku] || { floor: 0, src: 'checklist', muebles: [], positions: 0, countedPositions: 0, pendingMuebles: 0 };
         x.positions++;
-        if (counted) { x.floor += Number(e?.qty || 0); x.countedPositions++; if (!x.muebles.includes(up(c.layoutName || ''))) x.muebles.push(up(c.layoutName || '')); used = true; }
+        if (counted) { x.floor += Number(e?.qty || 0); x.countedPositions++; x.lastAt = Math.max(x.lastAt || 0, Date.parse(e?.at || c.closed || c.created || '') || 0); if (!x.muebles.includes(up(c.layoutName || ''))) x.muebles.push(up(c.layoutName || '')); used = true; }
       });
       if (used) { counts.push(c.id); muebleSet.add(c.layoutId); if (up(c.status) !== 'COMPLETADO') open++; }
     });
     // artículos que están en muebles sin conteo: cuántos muebles faltan
     allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => {
       if (muebleSet.has(m.id)) return;
-      m.items.forEach(it => { const x = bySku[up(it.sku)]; if (x && x.src === 'checklist') x.pendingMuebles++; });
+      m.items.forEach(it => { const x = bySku[canon(it.sku)]; if (x && x.src === 'checklist') x.pendingMuebles++; });
     });
     Object.keys(bySku).forEach(k => { if (!bySku[k].countedPositions) delete bySku[k]; });
     let manual = 0;
     ses.items.forEach(it => {
       const k = up(it.sku);
+      // [ALPHA 1.3.1] lo capturado en la lista gana si es más reciente que lo de los círculos
+      if (bySku[k] && bySku[k].src === 'checklist' && it.floorSrc === 'manual' && (!it.floorAt || Date.parse(it.floorAt) >= (bySku[k].lastAt || 0))) delete bySku[k];
       if (!bySku[k] && it.floorSrc === 'manual') { bySku[k] = { floor: Number(it.countedFloor || 0), src: 'manual', muebles: [] }; manual++; }
     });
     // lo que se ve en la lista = lo contado
@@ -1459,7 +1483,7 @@ const Alpha = (function () {
     if (!hasModulePermission('checklist')) return false;
     const sku = up(it.sku);
     const spots = [];
-    allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => m.items.forEach(p => { if (up(p.sku) === sku) spots.push({ m, pos: p.pos }); }));
+    allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => m.items.forEach(p => { if (up(p.sku) === sku || (C.zeroKey(up(p.sku)) === C.zeroKey(sku) && !db.products.some(q => up(q.sku) === up(p.sku) && up(p.sku) !== sku))) spots.push({ m, pos: p.pos, code: up(p.sku) }); }));
     if (!spots.length) return false;
     const countFor = m => {
       let c = pendingCounts(ses.dept).find(x => x.layoutId === m.id && !(x.appliedSkus || []).includes(sku));
@@ -1478,7 +1502,7 @@ const Alpha = (function () {
     const c = countFor(first.m);
     const q = Math.max(0, total - others);
     if (total < others) toast(`${sku} ESTÁ EN ${spots.length} POSICIONES: AJUSTA LAS DEMÁS EN EL CHECKLIST.`);
-    c.entries[first.pos] = Object.assign(c.entries[first.pos] || {}, { sku, qty: q, user: up(db.user), at: new Date().toISOString(), note: c.entries[first.pos]?.note || 'CAPTURADO EN LISTA' });
+    c.entries[first.pos] = Object.assign(c.entries[first.pos] || {}, { sku: first.code || sku, qty: q, user: up(db.user), at: new Date().toISOString(), note: c.entries[first.pos]?.note || 'CAPTURADO EN LISTA' });
     return true;
   }
   function openSessionFor(dept) {
@@ -1661,7 +1685,7 @@ const Alpha = (function () {
     const from = st.faultFrom; st.faultFrom = '';
     if (from === 'ficha' && st.ficha) { openFicha(st.ficha); return; }
     close();
-    if (page === 'checklist') redrawCount(); else render();
+    if (page === 'checklist') redrawCount(); else render();   // en Inventarios se redibuja la lista sin brincar
   }
   function fPills(f) {
     if (!f) return '';
@@ -1857,6 +1881,65 @@ const Alpha = (function () {
     window.scrollTo(0, s.y);
     const els = [...document.querySelectorAll('#view .tablewrap, #view .scrollbox, #view .alpha-owners')];
     if (els.length === s.boxes.length) els.forEach((e, i) => { e.scrollTop = s.boxes[i][0]; e.scrollLeft = s.boxes[i][1]; });
+  }
+
+
+  /* ---------------------- ALPHA 1.3.1 · fallas en la lista y códigos sin 0 ---------------------- */
+  /** Posiciones de muebles donde está un artículo (con o sin 0). */
+  function spotsOf(sku, dept) {
+    const k = up(sku), z = C.zeroKey(k), out = [];
+    allMuebles().filter(m => !dept || m.dept === up(dept)).forEach(m => (m.items || []).forEach(it => {
+      const c = up(it.sku);
+      if (c === k || (C.zeroKey(c) === z && !db.products.some(q => up(q.sku) === c && c !== k))) out.push({ m, pos: Number(it.pos) });
+    }));
+    return out;
+  }
+  function listFaultCell(sku, dept) {
+    const sp = spotsOf(sku, dept);
+    if (!sp.length) return '';
+    const fs = sp.map(x => faultOf(x.m.id, x.pos)).filter(Boolean);
+    const all = [...new Set([].concat(...fs.map(f => f.faults)))];
+    const pills = all.length ? `<br><span class="pill red alpha-fpill">⚠ ${esc(all.join(', '))}</span>${fs.some(f => (f.repeated || []).length) ? ' <span class="pill black alpha-fpill">⟳ REPETIDA</span>' : ''}` : '';
+    const btn = isEval() ? ` <button type="button" class="btn small ${all.length ? 'alpha-fault-btn on' : 'secondary alpha-fault-btn'}" onclick="Alpha.faultFromList('${esc(up(sku))}','${esc(up(dept || ''))}')">${all.length ? '⚠ ' + fs.length : '⚠ FALLA'}</button>` : '';
+    return pills || btn ? `<span class="alpha-list-fault">${pills}${pills ? '' : '<br>'}${btn}</span>` : '';
+  }
+  function faultFromList(sku, dept) {
+    const sp = spotsOf(sku, dept);
+    if (!sp.length) return toast('ESTE ARTÍCULO NO ESTÁ EN NINGÚN MUEBLE: LA FALLA SE MARCA EN EL MUEBLE (LE CUENTA A SU RESPONSABLE).');
+    if (sp.length === 1) return openFault(sp[0].m.id, sp[0].pos, 'list');
+    modal(`<h2>¿EN QUÉ MUEBLE?</h2><div class="muted">${esc(sku)} ESTÁ EN ${sp.length} POSICIONES.</div>
+      <div class="alpha-fault-list">${sp.map(x => `<button type="button" class="btn secondary" onclick="Alpha.openFault('${esc(x.m.id)}',${x.pos},'list')">${esc(x.m.name)} · POS. ${x.pos} · ${esc(x.m.ownerName || 'SIN RESPONSABLE')}${faultOf(x.m.id, x.pos) ? ' · ⚠' : ''}</button>`).join('')}</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.close()">CANCELAR</button></div>`);
+  }
+  /** Códigos del mueble que no están en el catálogo tal cual pero sí sin 0. */
+  function zeroMismatch(m) {
+    const have = new Set((db.products || []).map(p => up(p.sku)));
+    const idx = C.skuIndex(db.products);
+    return (m.items || []).filter(it => { const c = up(it.sku); if (!c || /^PENDIENTE-/.test(c) || have.has(c)) return false; const r = C.resolveSku(c, idx); return !!r.sku; });
+  }
+  async function zeroFix(apply) {
+    if (!isAdm()) return toast('SOLO EL ADMINISTRADOR.');
+    if (!online('CORREGIR CÓDIGOS NECESITA INTERNET.')) return;
+    try {
+      if (Sync.hasPendingWork()) await Sync.syncNow();
+      if (!apply) { st.zero = { loading: true }; render(); st.zero = await call('catalog.zeroFix', { apply: false }); render(); return; }
+      const n = (st.zero && st.zero.rows || []).length;
+      if (!confirm(`¿CORREGIR ${n} CÓDIGO(S)?\n\nCADA ARTÍCULO PASA AL CÓDIGO CON 0 QUE TIENE EL MUEBLE, CON SUS PIEZAS DE PISO Y BODEGA. EL CÓDIGO SIN 0 SE DESACTIVA (NO SE BORRA) Y QUEDA EN EL KARDEX. LOS CONTEOS E INVENTARIOS ABIERTOS TAMBIÉN SE CORRIGEN.`)) return;
+      const r = await call('catalog.zeroFix', { apply: true });
+      await Sync.syncNow();
+      st.zero = { done: r.message, rows: [] }; toast(r.message);
+    } catch (e) { st.zero = null; toast(e.message || 'NO SE PUDO.'); }
+    render();
+  }
+  function zeroBlock() {
+    const z = st.zero;
+    if (!z) return '';
+    if (z.loading) return '<div class="empty">REVISANDO…</div>';
+    if (z.done) return `<div class="notice">${esc(z.done)}</div>`;
+    if (!z.rows.length) return '<div class="notice">TODOS LOS CÓDIGOS DE LOS MUEBLES COINCIDEN CON EL CATÁLOGO.</div>';
+    return `<div class="notice alpha-warn">${z.rows.length} ARTÍCULO(S) DEL CATÁLOGO PERDIERON SU 0 (EL MUEBLE TIENE EL CÓDIGO BUENO).</div>
+      <div class="tablewrap"><table><thead><tr><th>CÓDIGO ACTUAL (SIN 0)</th><th>PASA A</th><th>ARTÍCULO</th><th>PISO</th><th>BODEGA</th><th>MUEBLE(S)</th></tr></thead><tbody>${z.rows.map(r => `<tr><td>${esc(r.wrong)}</td><td><strong>${esc(r.right)}</strong></td><td>${esc(r.name)}</td><td>${r.floor}</td><td>${r.warehouse}</td><td>${esc(r.muebles.join(', '))}</td></tr>`).join('')}</tbody></table></div>
+      <button type="button" class="btn" onclick="Alpha.zeroFix(true)">CORREGIR ${z.rows.length} CÓDIGO(S)</button>`;
   }
 
   /* ------------------------ ALPHA 1.2.2 · eliminar mueble ------------------------ */
@@ -2101,7 +2184,7 @@ const Alpha = (function () {
     layoutsForLot, deptMuebles, renderMueblePicker, openSessionFor, _sessionCounted: sessionCounted,
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
-    faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
+    faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
   };
 })();
