@@ -86,13 +86,14 @@ const Sync = (() => {
   const LS_STATE = 'suc301_state_v9';
   const LS_SESSION = 'suc301_session_v9';
   const IDB_NAME = 'suc301_pwa_v9';
-  const COLS = ['products', 'depts', 'lots', 'counts', 'physicalInventories', 'orders', 'intelisis', 'settings', 'moves', 'conflicts', 'lotTransfers'];
+  const COLS = ['products', 'depts', 'lots', 'counts', 'physicalInventories', 'orders', 'intelisis', 'settings', 'moves', 'conflicts', 'lotTransfers', 'evaluations'];
   const APPEND = { moves: true, conflicts: true, lotTransfers: true };
   const BLANK_GIF = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
   let app = null;                 // { get, set, render, mergeImportedData, toast }
   let session = loadSession();    // { token, user, expiresAt }
   let base = { rev: 0, recs: emptyRecs() };
+  let blankFn = null;
   let pending = null;             // lote en vuelo persistido
   let ready = false;
   let syncing = false;
@@ -230,6 +231,8 @@ const Sync = (() => {
     (d.orders || []).forEach(o => { R.orders[String(o.id)] = o; });
     Object.keys(d.intelisisStock || {}).forEach(k => { R.intelisis[k] = { qty: num(d.intelisisStock[k], 0) }; });
     R.settings.main = { expectedModelsTarget: num(d.expectedModelsTarget, (d.products || []).length) };
+    if (d.alphaSettings && typeof d.alphaSettings === 'object') R.settings.alpha = d.alphaSettings;   // [ALPHA] límites configurables
+    Object.keys(d.evaluations || {}).forEach(k => { R.evaluations[k] = d.evaluations[k]; });     // [ALPHA] evaluaciones semanales
     (d.moves || []).forEach(m => { R.moves[m._uid] = m; });
     (d.conflicts || []).forEach(m => { R.conflicts[m._uid] = m; });
     (d.lotTransfers || []).forEach(m => { R.lotTransfers[m._uid] = m; });
@@ -250,6 +253,9 @@ const Sync = (() => {
     d.intelisisStock = {};
     Object.keys(R.intelisis).forEach(k => { d.intelisisStock[k] = num(R.intelisis[k].qty, 0); });
     d.expectedModelsTarget = num(R.settings.main && R.settings.main.expectedModelsTarget, d.products.length);
+    d.alphaSettings = R.settings.alpha ? clone(R.settings.alpha) : null;
+    d.evaluations = {};
+    Object.keys(R.evaluations || {}).forEach(k => { d.evaluations[k] = clone(R.evaluations[k]); });
     d.moves = Object.values(R.moves).map(clone).sort(byAt);
     d.conflicts = Object.values(R.conflicts).map(clone).sort(byAt);
     d.lotTransfers = Object.values(R.lotTransfers).map(clone).sort(byAt);
@@ -494,7 +500,10 @@ const Sync = (() => {
   function bootState(mergeImportedData, blank) {
     try {
       const raw = JSON.parse(localStorage.getItem(LS_STATE) || 'null');
+      blankFn = blank;
       if (raw && raw.db && Array.isArray(raw.db.products) && raw.db.products.length) return mergeImportedData(raw.db);
+      // [ALPHA 1.2] catálogo vacío a propósito (BORRAR CATÁLOGO): no cargar el catálogo embebido
+      if (raw && raw.db && Array.isArray(raw.db.products) && Array.isArray(raw.db.lots)) return Object.assign(blank(), raw.db);
     } catch (e) { /* estado vacío */ }
     return blank();
   }
@@ -505,16 +514,19 @@ const Sync = (() => {
     d.loggedOut = !session;
     if (session) applySessionToDb(d);
     const [b, p, st] = await Promise.all([idbGet('kv', 'base'), idbGet('kv', 'pending'), idbGet('kv', 'state')]);
-    if (b && b.recs) base = b;
+    if (b && b.recs) { base = b; COLS.forEach(c => { if (!base.recs[c]) base.recs[c] = {}; }); }
     if (p) pending = p;
     let lsAt = '';
     try { lsAt = (JSON.parse(localStorage.getItem(LS_STATE) || 'null') || {}).savedAt || ''; } catch (e) { lsAt = ''; }
-    if (st && st.db && st.savedAt > lsAt && Array.isArray(st.db.products) && st.db.products.length) {
-      const merged = app.mergeImportedData(st.db);
+    if (st && st.db && st.savedAt > lsAt && Array.isArray(st.db.products) && (st.db.products.length || Array.isArray(st.db.lots))) {
+      const merged = st.db.products.length ? app.mergeImportedData(st.db) : Object.assign(blankFn ? blankFn() : {}, st.db);
       merged.loggedOut = !session;
       app.set(merged);
       if (session) applySessionToDb(merged);
     }
+    // [ALPHA 1.2] si el estado local quedó vacío pero hay datos del servidor, se reconstruye desde ellos
+    // (evita que un estado vacío se tome como "el usuario borró todo").
+    { const cur = app.get(); if (base.rev > 0 && !(cur.products || []).length && !(cur.lots || []).length) { const d = fromRecords(clone(base.recs), cur); app.mergeRules(d); } }
     status.firstSyncDone = base.rev > 0;
     ready = true;
     try { status.pendingCount = base.rev ? diff(base.recs, toRecords(app.get())).length : 0; } catch (e) { status.pendingCount = 0; }
@@ -554,6 +566,8 @@ const Sync = (() => {
   return {
     bootState, attach, onSave, syncNow, schedule, api, login, logout, changePassword, imgSrc, resolveImage,
     label, refreshBadge,
+    /** [ALPHA] Descarta los cambios locales y vuelve al último estado del servidor (usuarios de solo consulta). */
+    discardLocal: () => { const d = fromRecords(clone(base.recs), app.get()); app.mergeRules(d); app.set(d); persistNow(); status.pendingCount = 0; refreshBadge(); },
     currentUser: () => (session ? session.user : null),
     hasSession: () => !!session,
     isReady: () => ready,

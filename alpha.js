@@ -1,12 +1,14 @@
-/* ALPHA.JS · ALPHA 1.2.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.3 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
 const AlphaCore = (function () {
   const DAY = 86400000;
-  const DEFAULTS = { motiveLimit: 5, warnDays: 10, staleDays: 15, autoWeight: 60 };
+  const DEFAULTS = { motiveLimit: 5, warnDays: 10, staleDays: 15, autoWeight: 60, surtidoDays: 4, countWeight: 40, deadlineHour: 8 };
+  const FAULTS = ['MAL ACOMODO', 'MAL PRECIADO', 'SIN ETIQUETAS', 'ROLLOS ROTOS'];   // [ALPHA 1.3] SIN SURTIR es automática
   const MOTIVES = ['ERROR DE CONTEO ANTERIOR', 'MERCANCÍA DAÑADA', 'FALTANTE / NO SE ENCONTRÓ', 'SE PASÓ A OTRO MUEBLE', 'OTRO'];
   const CRITERIA = [['acomodo', 'ACOMODO'], ['limpieza', 'LIMPIEZA'], ['etiquetas', 'ETIQUETAS'], ['exhibicion', 'EXHIBICIÓN COMPLETA']];
+  const SIN_SURTIR = 'SIN SURTIR';
   const U = v => String(v == null ? '' : v).trim().toUpperCase();
   const N = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 
@@ -15,8 +17,12 @@ const AlphaCore = (function () {
     const c = {
       motiveLimit: Math.max(0, Math.round(N(s.motiveLimit, DEFAULTS.motiveLimit))),
       staleDays: Math.max(1, Math.round(N(s.staleDays, DEFAULTS.staleDays))),
-      autoWeight: Math.min(100, Math.max(0, Math.round(N(s.autoWeight, DEFAULTS.autoWeight))))
+      autoWeight: Math.min(100, Math.max(0, Math.round(N(s.autoWeight, DEFAULTS.autoWeight)))),
+      surtidoDays: Math.min(30, Math.max(1, Math.round(N(s.surtidoDays, DEFAULTS.surtidoDays)))),
+      countWeight: Math.min(100, Math.max(0, Math.round(N(s.countWeight, DEFAULTS.countWeight))))
     };
+    const fl = Array.isArray(s.faults) ? s.faults.map(U).filter(Boolean) : FAULTS.slice();
+    c.faults = fl.filter((x, i) => fl.indexOf(x) === i && x !== SIN_SURTIR);
     c.warnDays = Math.min(c.staleDays, Math.max(0, Math.round(N(s.warnDays, Math.round(c.staleDays * 2 / 3)))));
     return c;
   }
@@ -165,6 +171,92 @@ const AlphaCore = (function () {
     return muebles(data.lots).filter(m => m.owner && !done[m.id]);
   }
 
+
+  /* ------------------------- [ALPHA 1.3] checklist cada 15 días y fallas ------------------------- */
+  /**
+   * En "evaluations" viven:
+   *   CL|<ciclo>          { kind:'checklist', cycle, start, end, deadline, by, pending:[...], result:{ at, sinSurtir:[...], ok:n } }
+   *   F|<ciclo>|<mueble>|<pos>  { kind:'falla', cycle, layoutId, pos, sku, faults:[...], owner, ownerName, by, at }
+   * El ciclo en curso empieza cuando terminó el anterior: su id es 'C' + (ms del fin anterior, 0 la primera vez).
+   */
+  function cycles(evaluations) {
+    const ended = [];
+    Object.keys(evaluations || {}).forEach(k => { const e = evaluations[k]; if (e && e.kind === 'checklist' && e.end) ended.push(e); });
+    ended.sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+    const last = ended[ended.length - 1];
+    const start = last ? Date.parse(last.end) : 0;
+    return { ended, current: 'C' + start, currentStart: start, last: last || null };
+  }
+  /** Fecha del fin + N días, a las 8:00 a.m. (miércoles + 4 = domingo 8:00 a.m.). */
+  function deadlineOf(endMs, days, hour) {
+    const d = new Date(endMs);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, hour == null ? DEFAULTS.deadlineHour : hour).getTime();
+  }
+  function faultsOf(evaluations, cycle) {
+    const out = [];
+    Object.keys(evaluations || {}).forEach(k => { const e = evaluations[k]; if (e && e.kind === 'falla' && e.cycle === cycle && (e.faults || []).length) out.push(e); });
+    return out;
+  }
+  /** Artículos en ROJO (bajo el mínimo con bodega) de los muebles con responsable: lo que hay que surtir en el plazo. */
+  function pendingSurtido(lots, products) {
+    const P = bySku(products), out = [];
+    muebles(lots).forEach(m => {
+      if (!m.owner) return;
+      toBring(m, P).forEach(r => out.push({ layoutId: m.id, mueble: m.name, dept: m.dept, lot: m.lotName, owner: m.owner, ownerName: m.ownerName,
+        pos: r.pos, sku: r.sku, name: r.name, floor: r.floor, min: r.min, warehouse: r.warehouse, qty: r.qty }));
+    });
+    return out;
+  }
+  /**
+   * Puntaje por responsable de un ciclo del checklist.
+   * Contados a tiempo: muebles cuyo último conteo (al cierre o ahora) tiene ≤ staleDays días.
+   * Puntaje = % de posiciones de sus muebles sin falla marcada ni SIN SURTIR (el conteo lo hace el ADMIN, no cuenta).
+   */
+  function cycleScores(data, cycle, now) {
+    const cfg = config(data.settings);
+    const ev = data.evaluations || {};
+    const rec = ev['CL|' + cycle] || null;
+    const at = rec && rec.end ? Date.parse(rec.end) : (now || Date.now());
+    const prods = bySku(data.products);
+    const last = {};
+    (data.counts || []).forEach(c => {
+      if (!c || U(c.status) !== 'COMPLETADO' || !c.layoutId) return;
+      const t = Date.parse(c.closed || c.created || '') || 0;
+      if (t <= at && t > (last[String(c.layoutId)] || 0)) last[String(c.layoutId)] = t;
+    });
+    const fl = {};
+    faultsOf(ev, cycle).forEach(f => { const k = String(f.layoutId); (fl[k] = fl[k] || {})[String(f.pos)] = f; });
+    const ss = {};
+    ((rec && rec.result && rec.result.sinSurtir) || []).forEach(x => { const k = String(x.layoutId); (ss[k] = ss[k] || {})[String(x.pos)] = x; });
+    const byOwner = {};
+    muebles(data.lots).forEach(m => { if (m.owner) (byOwner[m.owner] = byOwner[m.owner] || { name: m.ownerName, list: [] }).list.push(m); });
+    return Object.keys(byOwner).map(uid => {
+      const o = byOwner[uid];
+      let onTime = 0, positions = 0, manual = 0, sinSurtir = 0, faulted = 0;
+      const detail = [], perMueble = [];
+      o.list.forEach(m => {
+        let mp = 0, mf = 0;
+        const d = daysSince(last[m.id], at);
+        if (d !== null && d <= cfg.staleDays) onTime++;
+        m.items.forEach(it => {
+          if (!it || !it.sku || /^PENDIENTE-/.test(U(it.sku))) return;
+          const p = prods[U(it.sku)];
+          if (p && p.active === false) return;
+          positions++; mp++;
+          const f = (fl[m.id] || {})[String(it.pos)], s = (ss[m.id] || {})[String(it.pos)];
+          if (f) manual += f.faults.length;
+          if (s) sinSurtir++;
+          if (f || s) { faulted++; mf++; detail.push({ mueble: m.name, layoutId: m.id, pos: it.pos, sku: U(it.sku), name: U((p && p.name) || it.name || ''), faults: (f ? f.faults : []).concat(s ? [SIN_SURTIR] : []) }); }
+        });
+        perMueble.push({ layoutId: m.id, mueble: m.name, positions: mp, faulted: mf, pOk: mp ? Math.round((mp - mf) / mp * 100) : 100 });
+      });
+      const pCount = o.list.length ? Math.round(onTime / o.list.length * 100) : 0;
+      const pOk = positions ? Math.round((positions - faulted) / positions * 100) : 100;
+      const total = pOk;   // [ALPHA 1.3] el puntaje es solo por fallas de sus muebles (el conteo lo hace el ADMIN)
+      return { userId: uid, name: o.name, muebles: o.list.length, onTime, pCount, positions, faulted, manual, sinSurtir, pOk, total, cycle, detail, perMueble };
+    }).sort((a, b) => b.total - a.total || String(a.name).localeCompare(String(b.name)));
+  }
+
   /* ------------------------------- importación Excel ------------------------------- */
   /**
    * Lee el reporte de inventario de bodega por POSICIÓN (sin fila de títulos):
@@ -238,7 +330,8 @@ const AlphaCore = (function () {
   }
 
   return { DEFAULTS, MOTIVES, zeroKey, skuIndex, resolveSku, CRITERIA, config, minOf, maxOf, target, light, muebles, lastCounts, daysSince, staleLevel, toBring, bySku,
-    weekOf, addDays, ymd, evalPct, scores, pendingEvaluations, parseWarehouseRows, normDate, canonical };
+    weekOf, addDays, ymd, evalPct, scores, pendingEvaluations, parseWarehouseRows, normDate, canonical,
+    FAULTS, SIN_SURTIR, cycles, deadlineOf, faultsOf, pendingSurtido, cycleScores };
 })();
 
 /* =====================================================================================
@@ -250,7 +343,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.2.1';
+  const LABEL = 'ALPHA 1.3';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -290,7 +383,7 @@ const Alpha = (function () {
   function scopeMuebles() { const mine = mineIds(); const all = allMuebles(); return mine.length && !isAdm() && !isSup() ? all.filter(m => mine.includes(m.id)) : all; }
 
   /* ---------------------------------- solo consulta (SUPERVISOR) ---------------------------------- */
-  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh)|showCounts|closeSideMenu|logoutSession|syncNow/;
+  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose)|showCounts|closeSideMenu|logoutSession|syncNow/;
   function applyReadOnly() {
     if (!isSup() || db.loggedOut || document.body.classList.contains('login-mode')) return;
     document.querySelectorAll('#view button, #view input, #view select, #view textarea, #alphaModal button, #alphaModal input, #alphaModal select, #alphaModal textarea').forEach(el => {
@@ -311,9 +404,11 @@ const Alpha = (function () {
     const last = lastMap();
     const late = scope.filter(m => { const d = daysOf(m.id, last); return C.staleLevel(d, cfg()) === 'red'; });
     if (late.length) items.push({ n: late.length, text: `${late.length} MUEBLE(S) ATRASADOS DE CONTEO (MÁS DE ${cfg().staleDays} DÍAS)`, act: "go('checklist')" });
-    if (isAdm()) {
-      const pend = C.pendingEvaluations(data(), lastWeek());
-      if (pend.length) items.push({ n: 1, text: `FALTA EVALUAR ${pend.length} MUEBLE(S) DE LA SEMANA PASADA (${fmtWeek(lastWeek())})`, act: "Alpha.openEvalList()" });
+    const ss = surtidoStatus();   // [ALPHA 1.3] plazo para surtir después del checklist
+    if (ss && !ss.due) {
+      const u = me();
+      const mine = ss.still.filter(x => isEval() || (u && x.owner === u.id));
+      if (mine.length) items.push({ n: 1, text: `${mine.length} ARTÍCULO(S) POR SURTIR A MÁS TARDAR EL ${fmtLastDay(ss.rec.deadline)} O CUENTAN COMO "SIN SURTIR"`, act: "go('evaluation')" });
     }
     return items;
   }
@@ -395,11 +490,12 @@ const Alpha = (function () {
       <div class="actions"><button type="button" class="btn" onclick="Alpha.countMueble('${esc(m.id)}')">CONTAR</button>
         <button type="button" class="btn secondary" onclick="Alpha.openBring('${esc(m.id)}')">BAJAR MERCANCÍA (${rows.length})</button>
         <button type="button" class="btn secondary" onclick="Alpha.printQr('${esc(m.id)}')">IMPRIMIR QR</button>
+        ${isAdm() ? `<button type="button" class="btn danger" onclick="Alpha.deleteMueble('${esc(m.id)}')">ELIMINAR MUEBLE</button>` : ''}
         <button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>
       <h3>PENDIENTES DE BAJAR (${rows.length})</h3>
       ${rows.length ? `<div class="tablewrap"><table><thead><tr><th>POS.</th><th>SKU</th><th>DESCRIPCIÓN</th><th>PISO</th><th>BODEGA</th><th>A BAJAR</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(String(r.pos))}</td><td>${esc(r.sku)}</td><td>${esc(r.name)}</td><td>${r.floor}</td><td>${r.warehouse}</td><td><strong>${r.qty}</strong></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">NADA POR BAJAR: EL MUEBLE NO TIENE ARTÍCULOS EN ROJO.</div>'}
-      <h3>EVALUACIÓN DE ORDEN</h3>
-      ${evalBlock(m, ev, evPrev)}
+      <h3>FALLAS · CHECKLIST EN CURSO</h3>
+      ${fichaFaults(m)}
     </div>`);
   }
 
@@ -459,7 +555,7 @@ const Alpha = (function () {
     const list = (arr) => arr.length ? `<div class="tablewrap"><table><thead><tr><th>MUEBLE</th><th>LOTE</th><th>RESPONSABLE</th><th></th></tr></thead><tbody>${arr.map(m => `<tr><td>${esc(m.name)}</td><td>${esc(m.lotName)}</td><td>${esc(m.ownerName)}</td><td><button type="button" class="btn small" onclick="Alpha.openFicha('${esc(m.id)}')">EVALUAR</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">COMPLETO.</div>';
     modal(`<h2>EVALUACIONES PENDIENTES</h2><h3>SEMANA PASADA · ${fmtWeek(lastWeek())} (${pend.length})</h3>${list(pend)}<h3>SEMANA ACTUAL · ${fmtWeek(thisWeek())} (${cur.length})</h3>${list(cur)}<div class="actions"><button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>`);
   }
-  function setOwner(id, uid) {
+  function setOwner(id, uid, quiet) {
     if (!isAdm()) return toast('SOLO EL ADMINISTRADOR ASIGNA RESPONSABLES.');
     const f = findLayout(id);
     if (!f) return;
@@ -467,6 +563,7 @@ const Alpha = (function () {
     f.layout.owner = uid || '';
     f.layout.ownerName = uid ? up(u ? u.fullName : f.layout.ownerName || '') : '';
     save(); toast(uid ? 'RESPONSABLE ASIGNADO: ' + f.layout.ownerName : 'MUEBLE SIN RESPONSABLE.');
+    if (quiet) { const el = document.getElementById('ownCount'); if (el) el.textContent = allMuebles().filter(m => m.owner).length; return; }   // [ALPHA 1.3] sin redibujar
     if (st.ficha) openFicha(id); render();
   }
   function countMueble(id) {
@@ -887,19 +984,21 @@ const Alpha = (function () {
   }
   function scoresTab() {
     const u = me();
-    let scores = C.scores(data(), thisWeek(), Date.now());
-    if (!isAdm() && !isSup()) scores = scores.filter(s => u && s.userId === u.id);
+    const k = cyc();
+    let scores = C.cycleScores(data(), k.current, Date.now());
+    if (!isEval()) scores = scores.filter(x => u && x.userId === u.id);
     const hist = st.history || [];
-    return `<div class="notice">SEMANA ACTUAL (EN VIVO) E HISTORIAL GUARDADO CADA LUNES CON EL REPORTE SEMANAL.${!isAdm() && !isSup() ? ' SOLO VES TU PROPIO PUNTAJE.' : ''}</div>
-      <h3>SEMANA ACTUAL · ${fmtWeek(thisWeek())}</h3>
-      ${scores.length ? `<div class="tablewrap"><table><thead>${SCORE_HEAD}</thead><tbody>${scores.map((s, i) => scoreRow(s, i + 1)).join('')}</tbody></table></div>` : '<div class="empty">SIN RESPONSABLES CON MUEBLES ASIGNADOS.</div>'}
+    return `<div class="notice">EL PUNTAJE SALE DE CADA CHECKLIST (CADA 15 DÍAS): % DE POSICIONES SIN FALLA EN LOS MUEBLES DE CADA RESPONSABLE. EL DETALLE ESTÁ EN EL APARTADO EVALUACIÓN.${!isEval() ? ' SOLO VES TU PROPIO PUNTAJE.' : ''} <button type="button" class="btn small secondary" onclick="go('evaluation')">IR A EVALUACIÓN</button></div>
+      <h3>CHECKLIST EN CURSO</h3>
+      ${scores.length ? `<div class="tablewrap"><table><thead><tr><th>#</th><th>RESPONSABLE</th><th>MUEBLES</th><th>POSICIONES</th><th>CON FALLA</th><th>SIN SURTIR</th><th>PUNTAJE</th></tr></thead><tbody>${scores.map((x, i) => `<tr><td>${i + 1}</td><td><strong>${esc(x.name)}</strong></td><td>${x.muebles}</td><td>${x.positions}</td><td>${x.faulted}</td><td>${x.sinSurtir}</td><td><span class="alpha-score">${x.total}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">SIN RESPONSABLES CON MUEBLES ASIGNADOS.</div>'}
       <h3>HISTORIAL <button type="button" class="btn small secondary" onclick="Alpha.loadHistory()">ACTUALIZAR</button> <button type="button" class="btn small secondary" onclick="Alpha.exportScores()">EXPORTAR A EXCEL (.XLSX)</button></h3>
-      ${hist.length ? `<div class="tablewrap"><table><thead><tr><th>SEMANA</th><th>RESPONSABLE</th><th>MUEBLES</th><th>AUTOMÁTICO</th><th>EVALUACIÓN</th><th>PUNTAJE</th></tr></thead><tbody>${hist.map(h => `<tr><td>${esc(fmtWeek(h.week))}</td><td>${esc(h.name)}</td><td>${h.muebles}</td><td>${h.auto}</td><td>${h.evalScore === null ? 'SIN EVALUAR' : h.evalScore}</td><td><span class="alpha-score">${h.total}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${navigator.onLine ? 'TODAVÍA NO HAY SEMANAS GUARDADAS (SE GUARDAN LOS LUNES A LAS 7:00).' : 'SIN CONEXIÓN.'}</div>`}`;
+      ${hist.length ? `<div class="tablewrap"><table><thead><tr><th>CHECKLIST / SEMANA</th><th>RESPONSABLE</th><th>MUEBLES</th><th>FALLAS MARCADAS</th><th>SIN SURTIR</th><th>PUNTAJE</th></tr></thead><tbody>${hist.map(h => `<tr><td>${h.cycle ? 'TERMINADO ' + esc(fmtDay(h.week)) : 'SEMANA ' + esc(fmtWeek(h.week))}</td><td>${esc(h.name)}</td><td>${h.muebles}</td><td>${h.cycle ? h.faults : '—'}</td><td>${h.cycle ? h.sinSurtir : '—'}</td><td><span class="alpha-score">${h.total}</span></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${navigator.onLine ? 'TODAVÍA NO HAY CHECKLISTS CERRADOS (SE GUARDAN AL VENCER EL PLAZO DE SURTIDO).' : 'SIN CONEXIÓN.'}</div>`}`;
   }
   function exportScores() {
-    const aoa = [['SEMANA', 'RESPONSABLE', 'MUEBLES', 'AUTOMÁTICO', 'EVALUACIÓN', 'PUNTAJE']].concat((st.history || []).map(h => [h.week, h.name, h.muebles, h.auto, h.evalScore === null ? 'SIN EVALUAR' : h.evalScore, h.total]));
-    xlsx(aoa, 'PUNTAJES', 'SUC301_PUNTAJES_DE_ORDEN.xlsx');
+    const aoa = [['CHECKLIST / SEMANA', 'RESPONSABLE', 'MUEBLES', 'FALLAS MARCADAS', 'SIN SURTIR', 'PUNTAJE']].concat((st.history || []).map(h => [h.cycle ? 'TERMINADO ' + h.week : 'SEMANA ' + h.week, h.name, h.muebles, h.cycle ? h.faults : '', h.cycle ? h.sinSurtir : '', h.total]));
+    xlsx(aoa, 'PUNTAJES', 'SUC301_PUNTAJES.xlsx');
   }
+
 
   /* ------------------------------------- administración ------------------------------------- */
   function adminCard() {
@@ -908,7 +1007,7 @@ const Alpha = (function () {
     const users = (db.users || []).filter(u => u.active !== false && u.role !== 'SUPERVISOR');
     const ms = allMuebles().sort((a, b) => cmpAlpha(a.dept, b.dept) || cmpAlpha(a.lotName, b.lotName) || cmpAlpha(a.name, b.name));
     const pub = st.publish;
-    return `<div class="card section alpha-card"><h3>${LABEL} · CONTROL Y EQUIPO</h3>
+    return `<div class="card section alpha-card"><h3>${LABEL} · CONTROL</h3>
       <h4>PUBLICAR CAMBIOS HECHOS EN SHEETS</h4>
       <div class="muted">EDITA O AGREGA ARTÍCULOS EN LA PESTAÑA <strong>PRODUCTOS</strong> DE GOOGLE SHEETS Y DESPUÉS PULSA EL BOTÓN. SE REVISAN SKU REPETIDO, DEPARTAMENTO, LOTE Y NÚMEROS; LAS FILAS CON ERROR SE MARCAN EN LA HOJA (COLUMNA error_publicacion) Y NO SE PUBLICAN.</div>
       <div class="actions"><button type="button" class="btn" onclick="Alpha.publish()">PUBLICAR CAMBIOS HECHOS EN SHEETS</button></div>
@@ -923,17 +1022,11 @@ const Alpha = (function () {
       <h4>BORRAR CATÁLOGO DESDE 0</h4>
       <div class="muted">DEJA EL CATÁLOGO VACÍO PARA VOLVER A IMPORTARLO (IMPORTAR CATÁLOGO DESDE EXCEL). ANTES SE GUARDA UN RESPALDO COMPLETO EN DRIVE. SE CONSERVAN USUARIOS, LOTES, LAYOUTS, CONTEOS Y KARDEX. LAS PIEZAS QUE TENÍAN LOS ARTÍCULOS QUEDAN REGISTRADAS EN EL KARDEX.</div>
       <div class="actions"><button type="button" class="btn danger" onclick="Alpha.wipeCatalog()">BORRAR CATÁLOGO COMPLETO</button></div>
-      <h4>LÍMITES CONFIGURABLES</h4>
+      <h4>MOTIVO EN AJUSTES DE INVENTARIO</h4>
       <div class="formrow">
         <div class="field"><label>MOTIVO OBLIGATORIO SI LA DIFERENCIA ES MAYOR A (PIEZAS)</label><input type="number" min="0" id="cfgMotive" value="${c.motiveLimit}"></div>
-        <div class="field"><label>VERDE HASTA (DÍAS SIN CONTAR)</label><input type="number" min="0" id="cfgWarn" value="${c.warnDays}"></div>
-        <div class="field"><label>ATRASADO DESPUÉS DE (DÍAS)</label><input type="number" min="1" id="cfgStale" value="${c.staleDays}"></div>
-        <div class="field"><label>PUNTAJE: % AUTOMÁTICO (EL RESTO ES EVALUACIÓN)</label><input type="number" min="0" max="100" id="cfgAuto" value="${c.autoWeight}"></div>
-      </div><button type="button" class="btn secondary" onclick="Alpha.saveCfg()">GUARDAR LÍMITES</button>
-      <h4>RESPONSABLE POR MUEBLE (${ms.filter(m => m.owner).length} DE ${ms.length} ASIGNADOS) ${users.length ? '' : '<button type="button" class="btn small secondary" onclick="loadUsers()">CARGAR USUARIOS</button>'}</h4>
-      <div class="tablewrap alpha-scroll"><table><thead><tr><th>DEPARTAMENTO</th><th>LOTE</th><th>MUEBLE</th><th>RESPONSABLE</th><th></th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.dept)}</td><td>${esc(m.lotName)}</td><td>${esc(m.name)}</td>
-        <td><select onchange="Alpha.setOwner('${esc(m.id)}',this.value)"><option value="">SIN RESPONSABLE</option>${users.map(u => `<option value="${esc(u.id)}" ${u.id === m.owner ? 'selected' : ''}>${esc(u.fullName)}</option>`).join('')}${m.owner && !users.some(u => u.id === m.owner) ? `<option value="${esc(m.owner)}" selected>${esc(m.ownerName)}</option>` : ''}</select></td>
-        <td><button type="button" class="btn small secondary" onclick="Alpha.openFicha('${esc(m.id)}')">FICHA / QR</button></td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">NO HAY MUEBLES (LAYOUTS) CREADOS.</div></td></tr>'}</tbody></table></div>
+      </div><button type="button" class="btn secondary" onclick="Alpha.saveCfg()">GUARDAR</button>
+      <div class="notice">LOS RESPONSABLES POR MUEBLE, LOS DÍAS SIN CONTAR, LA LISTA DE FALLAS Y EL PUNTAJE AHORA ESTÁN EN EL APARTADO <strong>EVALUACIÓN</strong> DEL MENÚ. <button type="button" class="btn small secondary" onclick="go('evaluation')">IR A EVALUACIÓN</button></div>
     </div>`;
   }
   function dupBlock() {
@@ -967,10 +1060,9 @@ const Alpha = (function () {
   function saveCfg() {
     if (!isAdm()) return;
     const v = id => Number(document.getElementById(id).value);
-    const n = { motiveLimit: v('cfgMotive'), warnDays: v('cfgWarn'), staleDays: v('cfgStale'), autoWeight: v('cfgAuto') };
-    if (Object.values(n).some(x => !Number.isFinite(x) || x < 0)) return toast('REVISA LOS NÚMEROS.');
-    if (n.warnDays > n.staleDays) return toast('"VERDE HASTA" NO PUEDE SER MAYOR QUE "ATRASADO DESPUÉS DE".');
-    db.alphaSettings = C.config(n); save(); render(); toast('LÍMITES GUARDADOS PARA TODOS LOS USUARIOS.');
+    const n = { motiveLimit: v('cfgMotive') };
+    if (!Number.isFinite(n.motiveLimit) || n.motiveLimit < 0) return toast('REVISA EL NÚMERO.');
+    putSettings(n); toast('GUARDADO PARA TODOS LOS USUARIOS.');
   }
   async function publish() {
     if (!online('PUBLICAR NECESITA INTERNET.')) return;
@@ -1009,19 +1101,24 @@ const Alpha = (function () {
   function wrapAll() {
     const _render = render;
     render = function () {
+      const snap = st.lastPage === page ? scrollSnap() : null;   // [ALPHA 1.3] sin brincos al guardar
       _render();
       try { afterRender(); } catch (e) { console.error('[ALPHA]', e); }
+      try { if (snap) scrollRestore(snap); else if (st.lastPage && st.lastPage !== page) { const mn = document.querySelector('.main'); if (mn) mn.scrollTop = 0; window.scrollTo(0, 0); } } catch (e) { /* */ }
+      st.lastPage = page;
     };
+    const _hasMod = hasModulePermission;
+    hasModulePermission = function (mod) { return mod === 'evaluation' ? !db.loggedOut && !!Sync.currentUser() : _hasMod(mod); };
     const _save = save;
     save = function (o) {
-      if (isSup()) { toast('EL SUPERVISOR SOLO PUEDE CONSULTAR: EL CAMBIO NO SE GUARDÓ.'); try { Sync.discardLocal(); } catch (e) { /* */ } setTimeout(() => render(), 0); return; }
+      if (isSup() && !st.supOk) { toast('EL SUPERVISOR SOLO PUEDE CONSULTAR: EL CAMBIO NO SE GUARDÓ.'); try { Sync.discardLocal(); } catch (e) { /* */ } setTimeout(() => render(), 0); return; }
       return _save(o);
     };
     const _dashboard = dashboard;
     dashboard = function () {
       let h = _dashboard();
       h = h.replace('</div><div class="notice">SEMÁFORO', dashMetrics() + '</div><div class="notice">SEMÁFORO');
-      return h + teamSection();
+      return h;   // [ALPHA 1.3] el equipo y el puntaje viven en EVALUACIÓN
     };
     const _picker = renderLayoutPicker;
     renderLayoutPicker = function () { return decorateLayoutPicker(_picker()); };
@@ -1192,9 +1289,16 @@ const Alpha = (function () {
       });
       let answers = null;
       if (list.length) { answers = await askMotives(list, 'INVENTARIO FÍSICO'); if (!answers) return; }
+      // [ALPHA 1.3] mientras se eligen motivos la sincronización puede reemplazar los objetos: se vuelve a tomar la sesión
+      const fresh = db.physicalInventories.find(x => x.id === invId);
+      if (fresh && fresh !== ses) {
+        const byKey = {}; ses.items.forEach(it => { byKey[it.posKey] = it; });
+        fresh.items.forEach(it => { const o = byKey[it.posKey]; if (o) { it.countedFloor = o.countedFloor; it.countedWarehouse = o.countedWarehouse; } });
+      }
+      if (answers) pushMotiveMoves(list, answers, 'AJUSTE INVENTARIO FÍSICO');   // mismo lote de sincronización que el cambio de piso
       _auth(invId);
-      if (!ses.applied) return;
-      if (answers) pushMotiveMoves(list, answers, 'AJUSTE INVENTARIO FÍSICO');
+      const done = db.physicalInventories.find(x => x.id === invId);
+      if (!done || !done.applied) return;
       // los conteos del checklist usados quedan marcados como aplicados para esos artículos
       info.counts.forEach(cid => {
         const c = db.counts.find(x => x.id === cid);
@@ -1414,11 +1518,19 @@ const Alpha = (function () {
       if (page === 'checklist' && !document.querySelector('.alpha-today')) {
         const head = document.querySelector('#view .pagehead');
         if (head) head.insertAdjacentElement('afterend', countTodayStrip());
+        if (head && isEval() && !document.querySelector('.alpha-progress')) head.insertAdjacentElement('afterend', progressStrip());   // [ALPHA 1.3] avance del checklist
       }
     }
     if (page === 'admin' && st.mplan) {
       const card = [...document.querySelectorAll('#view .card')].find(c => /^IMPORTAR CAT/.test(up((c.querySelector('h3') || {}).textContent || '')));
       if (card && !card.querySelector('.alpha-mplan')) card.insertAdjacentHTML('beforeend', mueblePlanHtml());
+    }
+    if (page === 'admin' && isAdm() && editorState.layoutId && findLayout(editorState.layoutId)) {
+      const ed = [...document.querySelectorAll('#view .card')].find(c => /^EDITOR /.test(up((c.querySelector('h3') || {}).textContent || '')));
+      if (ed && !ed.querySelector('.alpha-delmueble')) {
+        const ly = findLayout(editorState.layoutId).layout;
+        ed.insertAdjacentHTML('beforeend', `<div class="actions alpha-delmueble"><button type="button" class="btn danger" onclick="Alpha.deleteMueble('${esc(ly.id)}')">ELIMINAR ESTE MUEBLE (${esc(up(ly.name))})</button></div>`);
+      }
     }
     applyFolds();
     renderBell();
@@ -1426,12 +1538,360 @@ const Alpha = (function () {
   }
 
 
+
+
+  /* =============================== ALPHA 1.3 · EVALUACIÓN (checklist cada 15 días) =============================== */
+  const isEval = () => isAdm() || isSup();
+  const DOW = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
+  const fmtDeadline = ms => { const d = new Date(ms); return DOW[d.getDay()] + ' ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); };
+  const fmtLastDay = ms => { const d = new Date(Number(ms)); return fmtDeadline(ms) + ' ' + (d.getHours() % 12 || 12) + ':' + String(d.getMinutes()).padStart(2, '0') + (d.getHours() < 12 ? ' A.M.' : ' P.M.'); };   // el plazo vence ese día a esa hora
+  const evs = () => (db.evaluations = db.evaluations || {});
+  function cyc() { return C.cycles(evs()); }
+  const fKey = (cycle, layoutId, pos) => `F|${cycle}|${layoutId}|${pos}`;
+  /** Ciclo anterior a uno dado (para saber si una falla se repite). */
+  function prevCycleOf(cycle) {
+    const k = cyc();
+    if (cycle === k.current) return k.last ? k.last.cycle : null;
+    const i = k.ended.findIndex(e => e.cycle === cycle);
+    return i > 0 ? k.ended[i - 1].cycle : null;
+  }
+  /** Fallas que ya tenía esa posición en el checklist anterior. */
+  function repeatedOf(layoutId, pos, cycle, faults) {
+    const prev = prevCycleOf(cycle);
+    if (!prev) return [];
+    const pf = evs()[fKey(prev, layoutId, pos)];
+    const before = (pf && pf.faults) || [];
+    return (faults || []).filter(x => before.includes(x));
+  }
+  /** Avance del checklist en curso: muebles contados desde que empezó. */
+  function progress() {
+    const k = cyc(), c = cfg();
+    const since = k.currentStart || (Date.now() - c.staleDays * 86400000);
+    const done = countedSince(since);
+    const all = allMuebles().sort((a, b) => cmpAlpha(a.dept, b.dept) || natural(a.name, b.name));
+    const byDept = {};
+    all.forEach(m => { const d = byDept[m.dept] = byDept[m.dept] || { dept: m.dept, total: 0, done: 0 }; d.total++; if (done[m.id]) d.done++; });
+    return { all, done, n: all.filter(m => done[m.id]).length, total: all.length, depts: Object.values(byDept), next: all.find(m => !done[m.id]) || null, since };
+  }
+  function nextMueble() {
+    const pr = progress();
+    if (!pr.next) return toast('¡YA CONTASTE TODOS LOS MUEBLES DE ESTE CHECKLIST!');
+    const f = findLayout(pr.next.id);
+    if (!f) return;
+    selectedDept = f.lot.dept; selectedLotId = f.lot.id; selectedLayoutId = pr.next.id;
+    if (page !== 'checklist') { go('checklist'); } else render();
+    setTimeout(() => { const el = document.getElementById('countArea') || document.getElementById('layoutPicker'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
+    toast('SIGUIENTE: ' + pr.next.name + ' · ' + pr.next.lotName);
+  }
+  function progressStrip() {
+    const pr = progress();
+    const pct = pr.total ? Math.round(pr.n / pr.total * 100) : 0;
+    const el = document.createElement('div');
+    el.className = 'card alpha-card alpha-progress alpha-nofold';
+    el.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0">CHECKLIST EN CURSO · ${pr.n} DE ${pr.total} MUEBLES CONTADOS</h3>
+      <div class="alpha-bar"><span style="width:${pct}%"></span></div>
+      <div class="alpha-dept-prog">${pr.depts.map(d => `<span class="${d.done === d.total ? 'ok' : ''}">${esc(d.dept)} ${d.done}/${d.total}</span>`).join('')}</div></div>
+      ${pr.next ? `<button type="button" class="btn" onclick="Alpha.nextMueble()">SIGUIENTE SIN CONTAR ›<small>${esc(pr.next.name)}</small></button>` : '<span class="pill green">TODOS CONTADOS ✔</span>'}</div>`;
+    return el;
+  }
+  function faultOf(layoutId, pos, cycle) { const f = evs()[fKey(cycle || cyc().current, layoutId, pos)]; return f && (f.faults || []).length ? f : null; }
+  function hasFault(layoutId, pos) { return !!faultOf(layoutId, pos); }
+  /** El SUPERVISOR solo guarda fallas y el cierre del checklist (el servidor también lo revisa). */
+  function saveEv() { st.supOk = true; try { save(); } finally { st.supOk = false; } }
+  function faultCell(layoutId, pos) {
+    const f = faultOf(layoutId, pos);
+    const txt = f ? f.faults.join(', ') : '';
+    if (isEval()) return `<button type="button" class="btn small ${f ? 'alpha-fault-btn on' : 'secondary alpha-fault-btn'}" title="${esc(txt)}" onclick="Alpha.openFault('${esc(layoutId)}',${Number(pos)})">${f ? '⚠ ' + f.faults.length : '⚠ FALLA'}</button>`;
+    return f ? `<span class="pill red alpha-fpill" title="${esc(txt)}">⚠ ${esc(txt)}</span>` : '<span class="muted">—</span>';
+  }
+  function openFault(layoutId, pos, from) {
+    if (!isEval()) return toast('SOLO EL ADMINISTRADOR O EL SUPERVISOR MARCAN FALLAS.');
+    const f = findLayout(layoutId);
+    if (!f) return toast('NO SE ENCONTRÓ ESE MUEBLE.');
+    const it = (f.layout.items || []).find(x => Number(x.pos) === Number(pos)) || {};
+    const prod = db.products.find(x => up(x.sku) === up(it.sku));
+    const cur = faultOf(layoutId, pos);
+    st.faultFrom = from || (st.ficha ? 'ficha' : '');
+    modal(`<h2>⚠ FALLA O INCONSISTENCIA</h2>
+      <div class="muted">${esc(up(f.layout.name))} · POSICIÓN ${Number(pos)} · RESPONSABLE: <strong>${esc(up(f.layout.ownerName || 'SIN RESPONSABLE'))}</strong></div>
+      <h3 style="margin-top:10px">${esc(up((prod && prod.name) || it.name || ''))} <small class="muted">${esc(up(it.sku || ''))}</small></h3>
+      <div class="alpha-fault-list">${cfg().faults.map(x => `<label class="alpha-fault-opt"><input type="checkbox" data-ro="ok" value="${esc(x)}" ${cur && cur.faults.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>
+      ${(() => { const prev = prevCycleOf(cyc().current); const pf = prev && evs()[fKey(prev, layoutId, pos)]; return pf && (pf.faults || []).length ? `<div class="notice alpha-warn">⟳ EN EL CHECKLIST ANTERIOR ESTE ARTÍCULO TUVO: <strong>${esc(pf.faults.join(', '))}</strong>. SI LO MARCAS OTRA VEZ QUEDA COMO FALLA REPETIDA.</div>` : ''; })()}
+      <div class="field"><label>NOTA (OPCIONAL)</label><input id="faultNote" data-ro="ok" value="${esc(cur ? cur.note || '' : '')}" placeholder="EJ. PRECIO DE $299 Y ES $349"></div>
+      <div class="field"><label>FOTO (OPCIONAL, COMO EVIDENCIA)</label>${cur && cur.photo ? `<img class="alpha-fault-photo" src="${esc(Sync.imgSrc(cur.photo))}" alt="FOTO">` : ''}<input id="faultPhoto" data-ro="ok" type="file" accept="image/*" capture="environment"></div>
+      <div class="footnote">"SIN SURTIR" NO SE MARCA AQUÍ: SE PONE SOLA SI NO SE BAJA LA MERCANCÍA EN EL PLAZO DESPUÉS DE TERMINAR EL CHECKLIST.</div>
+      <div class="actions"><button type="button" class="btn" onclick="Alpha.saveFault('${esc(layoutId)}',${Number(pos)})">GUARDAR</button>
+        ${cur ? `<button type="button" class="btn danger" onclick="Alpha.saveFault('${esc(layoutId)}',${Number(pos)},true)">QUITAR FALLAS</button>` : ''}
+        <button type="button" class="btn secondary" onclick="Alpha.faultBack()">CANCELAR</button></div>`);
+  }
+  function faultBack() {
+    const from = st.faultFrom; st.faultFrom = '';
+    if (from === 'ficha' && st.ficha) return openFicha(st.ficha);
+    close();
+  }
+  function redrawCount() {
+    const area = document.getElementById('countArea');
+    const c = area && db.counts.find(x => x.layoutId === selectedLayoutId && up(x.status) !== 'COMPLETADO');
+    if (!c) return render();
+    const snap = scrollSnap();
+    area.style.minHeight = area.offsetHeight + 'px';   // que la página no se encoja mientras se redibuja
+    drawCount(c.id);
+    area.style.minHeight = '';
+    scrollRestore(snap);
+  }
+  async function saveFault(layoutId, pos, clear) {
+    if (!isEval()) return;
+    const f = findLayout(layoutId);
+    if (!f) return;
+    const list = clear ? [] : [...document.querySelectorAll('#alphaModal .alpha-fault-opt input:checked')].map(x => x.value);
+    const note = clear ? '' : up((document.getElementById('faultNote') || {}).value || '');
+    if (!clear && !list.length) return toast('MARCA AL MENOS UNA FALLA (O CANCELA).');
+    const cycle = cyc().current;
+    const it = (f.layout.items || []).find(x => Number(x.pos) === Number(pos)) || {};
+    const prod = db.products.find(x => up(x.sku) === up(it.sku));
+    const prevRec = evs()[fKey(cycle, layoutId, pos)] || {};
+    let photo = '';
+    if (!clear) { try { photo = await photoData((document.getElementById('faultPhoto') || {}).files ? document.getElementById('faultPhoto').files[0] : null); } catch (e) { return toast('NO SE PUDO LEER LA FOTO.'); } }
+    const rep = clear ? [] : repeatedOf(layoutId, pos, cycle, list);
+    evs()[fKey(cycle, layoutId, pos)] = { photo: clear ? '' : (photo || prevRec.photo || ''), repeated: rep, kind: 'falla', cycle, layoutId: String(layoutId), mueble: up(f.layout.name), dept: f.lot.dept, lot: f.lot.name, pos: Number(pos),
+      sku: up(it.sku || ''), name: up((prod && prod.name) || it.name || ''), faults: list, note, owner: f.layout.owner || '', ownerName: up(f.layout.ownerName || ''),
+      by: up(db.user), at: new Date().toISOString() };
+    saveEv();
+    toast(clear ? 'FALLAS QUITADAS.' : `FALLA GUARDADA (${list.length})${rep.length ? ' · ⟳ REPETIDA: ' + rep.join(', ') : ''} · ${up(f.layout.ownerName || 'SIN RESPONSABLE')}.`);
+    const from = st.faultFrom; st.faultFrom = '';
+    if (from === 'ficha' && st.ficha) { openFicha(st.ficha); return; }
+    close();
+    if (page === 'checklist') redrawCount(); else render();
+  }
+  function fPills(f) {
+    if (!f) return '';
+    const rep = f.repeated || [];
+    return `<span class="pill red alpha-fpill">${esc(f.faults.join(', '))}</span>${rep.length ? ` <span class="pill black alpha-fpill" title="TAMBIÉN EN EL CHECKLIST ANTERIOR">⟳ REPETIDA</span>` : ''}${f.photo ? ` <button type="button" class="btn small secondary" data-ro="ok" onclick="Alpha.showPhoto('${esc(f.cycle)}','${esc(f.layoutId)}',${Number(f.pos)})">📷</button>` : ''}`;
+  }
+  function showPhoto(cycle, layoutId, pos) {
+    const f = evs()[fKey(cycle, layoutId, pos)];
+    if (!f || !f.photo) return;
+    st.photoBack = st.ficha || '';
+    modal(`<h2>📷 ${esc(f.mueble || '')} · POS. ${Number(pos)}</h2><div class="muted">${esc(f.name || f.sku || '')} · ${esc(f.faults.join(', '))} · ${esc(f.by || '')} ${esc(fmtDay(f.at))}</div>
+      <img class="alpha-fault-photo big" src="${esc(Sync.imgSrc(f.photo))}" alt="FOTO"><div class="actions"><button type="button" class="btn secondary" onclick="Alpha.photoClose()">CERRAR</button></div>`);
+  }
+  function photoClose() { const b = st.photoBack; st.photoBack = ''; if (b) openFicha(b); else close(); }
+  function fichaFaults(m) {
+    const cycle = cyc().current;
+    const rows = (m.items || []).slice().sort((a, b) => Number(a.pos) - Number(b.pos)).filter(it => it.sku && !/^PENDIENTE-/.test(up(it.sku)));
+    const marked = rows.filter(it => faultOf(m.id, it.pos, cycle));
+    if (!isEval()) return marked.length ? `<div class="tablewrap"><table><thead><tr><th>POS.</th><th>ARTÍCULO</th><th>FALLAS</th></tr></thead><tbody>${marked.map(it => { const f = faultOf(m.id, it.pos, cycle); return `<tr><td>${it.pos}</td><td>${esc(up(f.name || it.name || it.sku))}</td><td>${fPills(f)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">SIN FALLAS EN ESTE CHECKLIST.</div>';
+    return `<div class="muted">TOCA ⚠ EN EL ARTÍCULO CON FALLA. LE CUENTA A ${esc(m.ownerName || 'SIN RESPONSABLE')}.</div>
+      <div class="tablewrap"><table><thead><tr><th>POS.</th><th>ARTÍCULO</th><th>FALLA</th></tr></thead><tbody>${rows.map(it => { const p = db.products.find(x => up(x.sku) === up(it.sku)); const f = faultOf(m.id, it.pos, cycle);
+        return `<tr><td>${it.pos}</td><td>${esc(up((p && p.name) || it.name || it.sku))}${f && f.note ? `<br><small>${esc(f.note)}</small>` : ''}</td><td>${faultCell(m.id, it.pos)}${f ? ` <small>${esc(f.faults.join(', '))}</small>${(f.repeated || []).length ? ' <span class="pill black alpha-fpill">⟳ REPETIDA</span>' : ''}${f.photo ? ` <button type="button" class="btn small secondary" data-ro="ok" onclick="Alpha.showPhoto('${esc(f.cycle)}','${esc(f.layoutId)}',${Number(f.pos)})">📷</button>` : ''}` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+  }
+
+  /* -------------------------------- terminar checklist y surtido -------------------------------- */
+  function countedSince(ms) {
+    const done = {};
+    (db.counts || []).forEach(c => { if (c && up(c.status) === 'COMPLETADO' && (Date.parse(c.closed || c.created || '') || 0) >= ms) done[String(c.layoutId)] = true; });
+    return done;
+  }
+  function finishChecklist() {
+    if (!isEval()) return toast('SOLO EL ADMINISTRADOR O EL SUPERVISOR.');
+    const k = cyc(), c = cfg();
+    const now = Date.now();
+    const pend = C.pendingSurtido(db.lots, db.products);
+    const dl = C.deadlineOf(now, c.surtidoDays);
+    const faults = C.faultsOf(evs(), k.current);
+    const ms = allMuebles(), pr = progress(), counted = pr.n;
+    if (!confirm(`¿TERMINASTE EL CHECKLIST?\n\nMUEBLES CONTADOS EN ESTE CHECKLIST: ${counted} DE ${ms.length}${counted < ms.length ? ' (FALTAN ' + (ms.length - counted) + ')' : ''}\nFALLAS MARCADAS: ${faults.length} ARTÍCULO(S)\nPOR SURTIR: ${pend.length} ARTÍCULO(S)\n\nTIENEN HASTA EL ${fmtLastDay(dl)} PARA BAJARLOS. A ESA HORA, LO QUE NO SE HAYA BAJADO SE MARCA "SIN SURTIR" A SU RESPONSABLE.\nLAS FALLAS NUEVAS QUE MARQUES DESPUÉS CUENTAN PARA EL SIGUIENTE CHECKLIST.`)) return;
+    evs()['CL|' + k.current] = { kind: 'checklist', cycle: k.current, start: k.currentStart ? new Date(k.currentStart).toISOString() : '', end: new Date(now).toISOString(),
+      deadline: dl, surtidoDays: c.surtidoDays, by: up(db.user), counted, muebles: ms.length, faults: faults.length, pending: pend };
+    saveEv(); render();
+    toast(`CHECKLIST TERMINADO · ${pend.length} ARTÍCULO(S) POR SURTIR HASTA EL ${fmtLastDay(dl)}`);
+  }
+  /** Al vencer el plazo, el servidor revisa el kardex y deja fijas las faltas SIN SURTIR. */
+  async function autoCloseSurtido(force) {
+    if (!isEval() || !navigator.onLine || st.closing) return;
+    const due = cyc().ended.filter(e => !e.result && Number(e.deadline) <= Date.now());
+    if (!due.length) return;
+    if (!force && st.closeTried && Date.now() - st.closeTried < 600000) return;
+    st.closing = true; st.closeTried = Date.now();
+    try { if (Sync.hasPendingWork()) await Sync.syncNow(); const r = await call('team.surtido'); if (r.closed) { await Sync.syncNow(); toast('PLAZO DE SURTIDO CERRADO: YA SE VEN LAS FALLAS "SIN SURTIR".'); } }
+    catch (e) { /* se reintenta después */ }
+    st.closing = false; render();
+  }
+  function surtidoStatus() {
+    const k = cyc(), l = k.last;
+    if (!l || l.result) return null;
+    const P = C.bySku(db.products);
+    const still = (l.pending || []).filter(x => { const p = P[up(x.sku)]; return p && C.light(p) === 'red'; });
+    return { rec: l, still, due: Number(l.deadline) <= Date.now() };
+  }
+
+  /* ------------------------------------- página EVALUACIÓN ------------------------------------- */
+  function cycleLabel(id) {
+    const r = evs()['CL|' + id];
+    if (!r) return 'CHECKLIST EN CURSO';
+    return 'CHECKLIST TERMINADO EL ' + fmtDay(r.end);
+  }
+  function evaluationView() {
+    setTimeout(() => autoCloseSurtido(false), 0);
+    if (isAdm() && !(db.users || []).length && navigator.onLine && !st.usersAsked) { st.usersAsked = true; setTimeout(() => loadUsers(), 0); }
+    const k = cyc(), c = cfg(), u = me();
+    const sel = st.evCycle && (st.evCycle === k.current || evs()['CL|' + st.evCycle]) ? st.evCycle : k.current;
+    const ms = allMuebles();
+    const pr = progress(), counted = pr.n;
+    const curFaults = C.faultsOf(evs(), k.current);
+    const ss = surtidoStatus();
+    let html = head('EVALUACIÓN', 'FALLAS QUE SE MARCAN AL CONTAR, SURTIDO DESPUÉS DEL CHECKLIST Y PUNTAJE DE CADA RESPONSABLE. EL CHECKLIST SE HACE CADA 15 DÍAS.');
+    // 1. checklist en curso
+    const mineF = curFaults.filter(f => !isEval() && u && f.owner === u.id);
+    html += `<div class="card alpha-card alpha-nofold"><h3>CHECKLIST EN CURSO ${k.currentStart ? '<small class="muted">· DESDE EL ' + esc(fmtDay(new Date(k.currentStart).toISOString())) + '</small>' : ''}</h3>
+      <div class="metrics alpha-ev-metrics">
+        <div class="card"><div class="metric">${counted}<small>/${ms.length}</small></div><div class="muted">MUEBLES CONTADOS EN ESTE CHECKLIST</div></div>
+        <div class="card"><div class="metric">${isEval() ? curFaults.length : mineF.length}</div><div class="muted">${isEval() ? 'ARTÍCULOS CON FALLA MARCADA' : 'FALLAS EN TUS MUEBLES'}</div></div>
+        <div class="card"><div class="metric">${C.pendingSurtido(db.lots, db.products).filter(x => isEval() || (u && x.owner === u.id)).length}</div><div class="muted">ARTÍCULOS EN ROJO (POR BAJAR)</div></div>
+      </div>
+      <div class="alpha-bar"><span style="width:${ms.length ? Math.round(counted / ms.length * 100) : 0}%"></span></div>
+      ${isEval() ? `<div class="actions"><button type="button" class="btn" onclick="Alpha.finishChecklist()">✔ TERMINÉ EL CHECKLIST</button>${pr.next ? `<button type="button" class="btn secondary" onclick="Alpha.nextMueble()">SIGUIENTE SIN CONTAR › ${esc(pr.next.name)}</button>` : ''}</div>
+      <div class="footnote">PÚLSALO CUANDO ACABES DE CONTAR TODOS LOS MUEBLES. SI LO PULSAS EL MIÉRCOLES, TIENEN HASTA EL DOMINGO 8:00 A.M. (${c.surtidoDays} DÍAS) PARA BAJAR LO QUE QUEDÓ EN ROJO; LO QUE NO SE BAJE SE MARCA "SIN SURTIR" A SU RESPONSABLE.</div>` : '<div class="footnote">LAS FALLAS LAS MARCA EL ADMINISTRADOR O EL SUPERVISOR MIENTRAS CUENTA. AQUÍ VES LAS TUYAS.</div>'}
+      ${ss ? (() => { const mine = ss.still.filter(x => isEval() || (u && x.owner === u.id)); const byO = {}; mine.forEach(x => { (byO[x.ownerName || 'SIN RESPONSABLE'] = byO[x.ownerName || 'SIN RESPONSABLE'] || []).push(x); });
+        return `<div class="notice ${ss.due ? 'alpha-warn' : ''}"><strong>PLAZO PARA SURTIR: HASTA EL ${esc(fmtLastDay(ss.rec.deadline))}</strong> (CHECKLIST TERMINADO EL ${esc(fmtDay(ss.rec.end))}). ${mine.length} DE ${(ss.rec.pending || []).filter(x => isEval() || (u && x.owner === u.id)).length} ARTÍCULO(S) SIGUEN EN ROJO.${ss.due ? ' EL PLAZO YA VENCIÓ: SE CIERRA AL CONECTARSE.' : ''}</div>
+        ${mine.length ? `<details class="alpha-nolay"><summary>VER QUÉ FALTA BAJAR (${mine.length})</summary>${Object.keys(byO).sort().map(n => `<h4>${esc(n)} (${byO[n].length})</h4><div class="tablewrap"><table><thead><tr><th>MUEBLE</th><th>POS.</th><th>SKU</th><th>ARTÍCULO</th><th>A BAJAR</th></tr></thead><tbody>${byO[n].map(x => `<tr><td>${esc(x.mueble)}</td><td>${esc(String(x.pos))}</td><td>${esc(x.sku)}</td><td>${esc(x.name)}</td><td>${x.qty}</td></tr>`).join('')}</tbody></table></div>`).join('')}</details>` : ''}`; })() : ''}
+    </div>`;
+    // 2. puntaje
+    const opts = [[k.current, 'CHECKLIST EN CURSO']].concat(k.ended.slice().reverse().map(e => [e.cycle, cycleLabel(e.cycle) + (e.result ? '' : ' (PLAZO EN CURSO)')]));
+    let scores = C.cycleScores(data(), sel, Date.now());
+    if (!isEval()) scores = scores.filter(x => u && x.userId === u.id);
+    const rec = evs()['CL|' + sel];
+    html += `<div class="card alpha-card"><h3>PUNTAJE POR RESPONSABLE</h3>
+      <div class="formrow"><div class="field"><label>CHECKLIST</label><select onchange="Alpha.evSet('evCycle',this.value)">${opts.map(o => `<option value="${esc(o[0])}" ${o[0] === sel ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></div></div>
+      ${rec && !rec.result ? '<div class="notice">"SIN SURTIR" TODAVÍA NO CUENTA: SE AGREGA AL VENCER EL PLAZO.</div>' : ''}
+      ${scores.length ? `<div class="tablewrap"><table><thead><tr><th>#</th><th>RESPONSABLE</th><th>MUEBLES</th><th>POSICIONES</th><th>CON FALLA</th><th>DE ELLAS SIN SURTIR</th><th>PUNTAJE</th></tr></thead><tbody>${scores.map((x, i) => `<tr><td>${i + 1}</td><td><strong>${esc(x.name)}</strong></td><td>${x.muebles}</td><td>${x.positions}</td><td>${x.faulted}</td><td>${x.sinSurtir}</td><td><span class="alpha-score">${x.total}</span></td></tr>`).join('')}</tbody></table></div>
+        ${scores.map(x => `<details class="alpha-nolay"><summary>${esc(x.name)}: ${x.detail.length} ARTÍCULO(S) CON FALLA EN ${x.perMueble.filter(m => m.faulted).length} DE ${x.muebles} MUEBLE(S)</summary>
+          <div class="tablewrap"><table><thead><tr><th>MUEBLE</th><th>POSICIONES</th><th>CON FALLA</th><th>PUNTAJE DEL MUEBLE</th></tr></thead><tbody>${x.perMueble.slice().sort((a, b) => a.pOk - b.pOk || cmpAlpha(a.mueble, b.mueble)).map(m => `<tr><td>${esc(m.mueble)}</td><td>${m.positions}</td><td>${m.faulted}</td><td><span class="alpha-score ${m.faulted ? '' : 'ok'}">${m.pOk}</span></td></tr>`).join('')}</tbody></table></div>
+          ${x.detail.length ? `<div class="tablewrap" style="margin-top:6px"><table><thead><tr><th>MUEBLE</th><th>POS.</th><th>ARTÍCULO</th><th>FALLAS</th></tr></thead><tbody>${x.detail.map(d => { const fr = evs()[fKey(sel, d.layoutId, d.pos)]; return `<tr><td>${esc(d.mueble)}</td><td>${esc(String(d.pos))}</td><td>${esc(d.name || d.sku)}</td><td><span class="pill red alpha-fpill">${esc(d.faults.join(', '))}</span>${fr && (fr.repeated || []).length ? ' <span class="pill black alpha-fpill">⟳ REPETIDA</span>' : ''}</td></tr>`; }).join('')}</tbody></table></div>` : ''}</details>`).join('')}`
+        : `<div class="empty">${isEval() ? 'AÚN NO HAY RESPONSABLES ASIGNADOS A LOS MUEBLES.' : 'TODAVÍA NO TIENES MUEBLES ASIGNADOS.'}</div>`}
+      <div class="footnote">PUNTAJE 0–100 = % DE LAS POSICIONES DE SUS MUEBLES SIN FALLA. UNA POSICIÓN CON UNA O VARIAS FALLAS (O SIN SURTIR) CUENTA UNA VEZ. EJ.: 18 POSICIONES Y 2 CON FALLA = 89. ABRE CADA NOMBRE PARA VER EL PUNTAJE DE CADA MUEBLE.</div></div>`;
+    // 3. fallas marcadas
+    if (isEval()) {
+      const all = C.faultsOf(evs(), sel).sort((a, b) => cmpAlpha(a.ownerName, b.ownerName) || cmpAlpha(a.mueble, b.mueble) || a.pos - b.pos);
+      const owners = [...new Set(all.map(f => f.ownerName || 'SIN RESPONSABLE'))].sort();
+      const fo = st.evOwner && owners.includes(st.evOwner) ? st.evOwner : '';
+      const list = all.filter(f => !fo || (f.ownerName || 'SIN RESPONSABLE') === fo);
+      const nRep = all.filter(f => (f.repeated || []).length).length;
+      html += `<div class="card alpha-card"><h3>FALLAS MARCADAS (${all.length})${nRep ? ` <small class="muted">· ${nRep} REPETIDA(S)</small>` : ''}</h3>
+        <div class="formrow"><div class="field"><label>RESPONSABLE</label><select onchange="Alpha.evSet('evOwner',this.value)"><option value="">TODOS</option>${owners.map(o => `<option ${o === fo ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div></div>
+        ${list.length ? `<div class="tablewrap"><table><thead><tr><th>RESPONSABLE</th><th>MUEBLE</th><th>POS.</th><th>ARTÍCULO</th><th>FALLAS</th><th>MARCÓ</th><th></th></tr></thead><tbody>${list.map(f => `<tr><td>${esc(f.ownerName || 'SIN RESPONSABLE')}</td><td>${esc(f.mueble)}</td><td>${f.pos}</td><td>${esc(f.name || f.sku)}${f.note ? `<br><small>${esc(f.note)}</small>` : ''}</td><td>${fPills(f)}</td><td><small>${esc(f.by)} · ${esc(fmtDay(f.at))}</small></td>
+          <td>${sel === k.current ? `<button type="button" class="btn small secondary" onclick="Alpha.openFault('${esc(f.layoutId)}',${f.pos},'eval')">EDITAR</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">SIN FALLAS MARCADAS EN ESTE CHECKLIST. SE MARCAN CON ⚠ FALLA MIENTRAS CUENTAS EN CHECKLIST, O DESDE LA FICHA DEL MUEBLE.</div>'}</div>`;
+    }
+    // 4. responsables
+    if (isAdm()) html += ownersCard();
+    // 5. ajustes
+    if (isAdm()) {
+      html += `<div class="card alpha-card"><h3>AJUSTES DE EVALUACIÓN</h3>
+        <div class="formrow">
+          <div class="field"><label>VERDE HASTA (DÍAS SIN CONTAR)</label><input type="number" min="0" id="cfgWarn" value="${c.warnDays}"></div>
+          <div class="field"><label>ATRASADO DESPUÉS DE (DÍAS)</label><input type="number" min="1" id="cfgStale" value="${c.staleDays}"></div>
+          <div class="field"><label>DÍAS PARA SURTIR (VENCE ESE DÍA A LAS 8:00 A.M.)</label><input type="number" min="1" max="30" id="cfgSurt" value="${c.surtidoDays}"></div>
+        </div>
+        <h4>LISTA DE FALLAS</h4>
+        <div class="alpha-fault-edit">${c.faults.map((x, i) => `<div class="row"><input id="fl-${i}" value="${esc(x)}"><button type="button" class="btn small danger" onclick="Alpha.faultListDel(${i})">QUITAR</button></div>`).join('')}
+          <div class="row"><input id="flNew" placeholder="NUEVA FALLA (EJ. SUCIO)"><button type="button" class="btn small secondary" onclick="Alpha.faultListAdd()">AGREGAR</button></div></div>
+        <div class="footnote">"SIN SURTIR" SIEMPRE EXISTE Y ES AUTOMÁTICA. SI RENOMBRAS UNA FALLA, LAS YA MARCADAS CONSERVAN SU NOMBRE ANTERIOR.</div>
+        <button type="button" class="btn" onclick="Alpha.saveEvCfg()">GUARDAR AJUSTES</button></div>`;
+    }
+    return html;
+  }
+  function evSet(k, v) { st[k] = v; render(); }
+  function readFaultList() {
+    const out = [];
+    for (let i = 0; document.getElementById('fl-' + i); i++) { const v = up(document.getElementById('fl-' + i).value); if (v) out.push(v); }
+    return out;
+  }
+  function putSettings(extra) { db.alphaSettings = C.config(Object.assign({}, db.alphaSettings || {}, extra)); save(); render(); }
+  function faultListAdd() {
+    const v = up((document.getElementById('flNew') || {}).value || '');
+    if (!v) return toast('ESCRIBE EL NOMBRE DE LA FALLA.');
+    if (v === C.SIN_SURTIR) return toast('"SIN SURTIR" YA ES AUTOMÁTICA.');
+    const l = readFaultList(); if (l.includes(v)) return toast('ESA FALLA YA EXISTE.');
+    putSettings({ faults: l.concat([v]) }); toast('FALLA AGREGADA: ' + v);
+  }
+  function faultListDel(i) { const l = readFaultList(); const x = l.splice(i, 1)[0]; putSettings({ faults: l }); toast('FALLA QUITADA: ' + x); }
+  function saveEvCfg() {
+    if (!isAdm()) return;
+    const v = id => Number(document.getElementById(id).value);
+    const n = { warnDays: v('cfgWarn'), staleDays: v('cfgStale'), surtidoDays: v('cfgSurt'), faults: readFaultList() };
+    if ([n.warnDays, n.staleDays, n.surtidoDays].some(x => !Number.isFinite(x) || x < 0)) return toast('REVISA LOS NÚMEROS.');
+    if (n.warnDays > n.staleDays) return toast('"VERDE HASTA" NO PUEDE SER MAYOR QUE "ATRASADO DESPUÉS DE".');
+    if (!n.faults.length) return toast('DEJA AL MENOS UNA FALLA EN LA LISTA.');
+    putSettings(n); toast('AJUSTES GUARDADOS PARA TODOS LOS USUARIOS.');
+  }
+  function ownersCard() {
+    const users = (db.users || []).filter(u => u.active !== false && u.role !== 'SUPERVISOR');
+    const all = allMuebles().sort((a, b) => cmpAlpha(a.dept, b.dept) || cmpAlpha(a.lotName, b.lotName) || cmpAlpha(a.name, b.name));
+    const depts = [...new Set(all.map(m => m.dept))].sort(cmpAlpha);
+    const dept = depts.includes(st.ownDept) ? st.ownDept : '';
+    const lots = [...new Set(all.filter(m => !dept || m.dept === dept).map(m => m.lotName))].sort(cmpAlpha);
+    const lot = lots.includes(st.ownLot) ? st.ownLot : '';
+    const ms = all.filter(m => (!dept || m.dept === dept) && (!lot || m.lotName === lot) && (!st.ownFree || !m.owner));
+    return `<div class="card alpha-card"><h3>RESPONSABLE POR MUEBLE (<span id="ownCount">${all.filter(m => m.owner).length}</span> DE ${all.length} ASIGNADOS) ${users.length ? '' : '<button type="button" class="btn small secondary" onclick="loadUsers()">CARGAR USUARIOS</button>'}</h3>
+      <div class="formrow">
+        <div class="field"><label>1. DEPARTAMENTO</label><select id="ownDeptSel" onchange="Alpha.evSet('ownDept',this.value);Alpha.evSet('ownLot','')"><option value="">TODOS</option>${depts.map(d => `<option ${d === dept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+        <div class="field"><label>2. LOTE</label><select id="ownLotSel" onchange="Alpha.evSet('ownLot',this.value)"><option value="">TODOS</option>${lots.map(l => `<option ${l === lot ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        <div class="field"><label>MOSTRAR</label><select onchange="Alpha.evSet('ownFree',this.value==='1')"><option value="0">TODOS LOS MUEBLES</option><option value="1" ${st.ownFree ? 'selected' : ''}>SOLO SIN RESPONSABLE</option></select></div>
+      </div>
+      <div class="alpha-owners">${ms.map(m => `<div class="alpha-owner-row"><div><strong>${esc(m.name)}</strong><small>${esc(m.dept)} · ${esc(m.lotName)} · ${m.items.length} POS.</small></div>
+        <select onchange="Alpha.setOwner('${esc(m.id)}',this.value,true)"><option value="">SIN RESPONSABLE</option>${users.map(u => `<option value="${esc(u.id)}" ${u.id === m.owner ? 'selected' : ''}>${esc(u.fullName)}</option>`).join('')}${m.owner && !users.some(u => u.id === m.owner) ? `<option value="${esc(m.owner)}" selected>${esc(m.ownerName)}</option>` : ''}</select>
+        <button type="button" class="btn small secondary" onclick="Alpha.openFicha('${esc(m.id)}')">FICHA</button></div>`).join('') || '<div class="empty">NO HAY MUEBLES CON ESE FILTRO.</div>'}</div>
+      <div class="footnote">AL ELEGIR UN RESPONSABLE SE GUARDA AL MOMENTO Y LA LISTA SE QUEDA DONDE ESTÁS.</div></div>`;
+  }
+
+  /* --------------------------- sin brincos: conservar el lugar al redibujar --------------------------- */
+  function scrollSnap() {
+    const main = document.querySelector('.main');
+    const boxes = [...document.querySelectorAll('#view .tablewrap, #view .scrollbox, #view .alpha-owners')].map(e => [e.scrollTop, e.scrollLeft]);
+    return { page, y: window.scrollY, m: main ? main.scrollTop : 0, boxes };
+  }
+  function scrollRestore(s) {
+    if (!s || s.page !== page) return;
+    const main = document.querySelector('.main');
+    if (main) main.scrollTop = s.m;
+    window.scrollTo(0, s.y);
+    const els = [...document.querySelectorAll('#view .tablewrap, #view .scrollbox, #view .alpha-owners')];
+    if (els.length === s.boxes.length) els.forEach((e, i) => { e.scrollTop = s.boxes[i][0]; e.scrollLeft = s.boxes[i][1]; });
+  }
+
+  /* ------------------------ ALPHA 1.2.2 · eliminar mueble ------------------------ */
+  function deleteMueble(id) {
+    if (!isAdm()) return toast('SOLO EL ADMINISTRADOR PUEDE ELIMINAR MUEBLES.');
+    const f = findLayout(id);
+    if (!f) return toast('NO SE ENCONTRÓ ESE MUEBLE.');
+    const ly = f.layout;
+    const open = (db.counts || []).filter(c => c.layoutId === ly.id && up(c.status) !== 'COMPLETADO');
+    if (open.length) return toast('ESTE MUEBLE TIENE UN CONTEO SIN TERMINAR: TERMÍNALO O BÓRRALO ANTES DE ELIMINAR EL MUEBLE.');
+    const done = (db.counts || []).filter(c => c.layoutId === ly.id).length;
+    const msg = `¿ELIMINAR EL MUEBLE "${up(ly.name)}" (${f.lot.dept} · ${f.lot.name})?\n\n${(ly.items || []).length} POSICIONES` +
+      (ly.ownerName ? ` · RESPONSABLE ${up(ly.ownerName)}` : '') + `\nLOS ARTÍCULOS NO SE BORRAN DEL CATÁLOGO NI CAMBIAN SUS PIEZAS.` +
+      (done ? `\nSUS ${done} CONTEO(S) ANTERIORES SE CONSERVAN EN EL HISTORIAL.` : '');
+    if (!confirm(msg)) return;
+    if (prompt('ESCRIBE ELIMINAR PARA CONFIRMAR:') !== 'ELIMINAR') return toast('NO SE ELIMINÓ.');
+    f.lot.layouts = (f.lot.layouts || []).filter(x => x.id !== ly.id);
+    if (selectedLayoutId === ly.id) selectedLayoutId = null;
+    if (editorState.layoutId === ly.id) editorState.layoutId = null;
+    db.moves.push({ id: Date.now(), type: 'MUEBLE ELIMINADO', detail: `${up(ly.name)} · ${f.lot.dept} / ${f.lot.name} · ${(ly.items || []).length} POS.`, at: new Date().toISOString(), user: up(db.user) });
+    if (st.ficha === ly.id) close();
+    save(); render(); toast('MUEBLE ELIMINADO: ' + up(ly.name));
+  }
+
   /* ------------------------ ALPHA 1.2.1 · muebles desde el catálogo ------------------------ */
   const normH = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
   function findUserBy(v) {
     const k = up(v);
     if (!k) return null;
     return (db.users || []).find(u => u.active !== false && (up(u.username) === k || up(u.fullName) === k)) || null;
+  }
+  /** [ALPHA 1.2.2] nombre de mueble para comparar: sin acentos, guiones iguales (- – —), espacios de más fuera. */
+  function muebleKey(n) {
+    return up(n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2010-\u2015\u2212-]/g, '-')
+      .replace(/\s*([-\/+])\s*/g, ' $1 ').replace(/\s+/g, ' ').trim();
   }
   function templateSize(type) { try { return type === 'custom' ? Infinity : buildTemplateItems(type, []).length; } catch (e) { return Infinity; } }
   /** Lee MUEBLE / POSICION / RESPONSABLE del mismo archivo del catálogo y arma el plan (no cambia nada). */
@@ -1453,7 +1913,7 @@ const Alpha = (function () {
       if (!name || !raw) return;
       const it = bySrc[raw];
       if (!it) return;
-      const key = up(it.dept) + '|' + name;
+      const key = up(it.dept) + '|' + muebleKey(name);
       let g = groups[key];
       if (!g) { g = groups[key] = { name, dept: up(it.dept), rows: [], respRaw: '', resp: '', respName: '', problems: [] }; order.push(g); }
       const posRaw = iP >= 0 ? String(r[iP] == null ? '' : r[iP]).trim() : '';
@@ -1476,7 +1936,8 @@ const Alpha = (function () {
       const seen = {};
       g.rows.forEach(x => { if (seen[x.sku]) g.problems.push(`${x.sku} VIENE DOS VECES (POSICIONES ${seen[x.sku]} Y ${x.pos}).`); else seen[x.sku] = x.pos; });
       g.lots = [...new Set(g.rows.map(x => x.lot))].sort(natural);
-      g.existing = all.find(m => m.dept === g.dept && up(m.name) === g.name) || null;
+      g.existing = all.find(m => m.dept === g.dept && muebleKey(m.name) === muebleKey(g.name)) || null;
+      if (g.existing && up(g.existing.name) !== g.name) g.asName = g.existing.name;
       g.type = 'custom';
       if (g.existing) { const f = findLayout(g.existing.id); g.type = (f && f.layout.type) || 'custom'; }
       const cap = templateSize(g.type);
@@ -1499,7 +1960,7 @@ const Alpha = (function () {
     return `<div class="alpha-mplan"><h4>MUEBLES QUE SE ARMAN CON ESTE ARCHIVO <span class="alpha-new">${LABEL}</span></h4>
       <div class="notice">${nNew} MUEBLE(S) NUEVO(S) · ${nUpd} SE ACTUALIZA(N). SE APLICAN AL PULSAR CONFIRMAR IMPORTACIÓN.</div>
       <div class="tablewrap"><table><thead><tr><th>ESTADO</th><th>DEPTO.</th><th>MUEBLE</th><th>POS.</th><th>LOTES QUE TRAE</th><th>RESPONSABLE</th></tr></thead><tbody>${p.groups.map(g => `<tr>
-        <td><span class="pill ${g.existing ? 'yellow' : 'green'}">${g.existing ? 'SE ACTUALIZA' : 'NUEVO'}</span></td><td>${esc(g.dept)}</td><td><strong>${esc(g.name)}</strong></td><td>${g.rows.length}</td><td>${esc(g.lots.join(' + '))}</td>
+        <td><span class="pill ${g.existing ? 'yellow' : 'green'}">${g.existing ? 'SE ACTUALIZA' : 'NUEVO'}</span></td><td>${esc(g.dept)}</td><td><strong>${esc(g.asName || g.name)}</strong>${g.asName ? `<br><small>EN EL ARCHIVO: ${esc(g.name)}</small>` : ''}</td><td>${g.rows.length}</td><td>${esc(g.lots.join(' + '))}</td>
         <td>${g.respName ? esc(g.respName) : (g.existing && g.existing.ownerName ? esc(g.existing.ownerName) + ' <small>(SE CONSERVA)</small>' : '—')}</td></tr>
         ${g.problems.length ? `<tr><td></td><td colspan="5"><div class="notice alpha-warn">${g.problems.map(esc).join('<br>')}</div></td></tr>` : ''}`).join('')}</tbody></table></div>
       ${p.multi.length ? `<details class="alpha-nolay"><summary>${p.multi.length} ARTÍCULO(S) EN MÁS DE UN MUEBLE (REVISA SI ES CORRECTO)</summary><div class="footnote">${p.multi.map(esc).join('<br>')}</div></details>` : ''}
@@ -1577,7 +2038,7 @@ const Alpha = (function () {
   }
   function pendingIn(card) {
     const rows = new Set();
-    card.querySelectorAll('.pill.red').forEach(p => { const tr = p.closest('tr'); if (tr) rows.add(tr); });
+    card.querySelectorAll('.pill.red:not(.alpha-fpill)').forEach(p => { const tr = p.closest('tr'); if (tr) rows.add(tr); });
     return rows.size + card.querySelectorAll('.alpha-warn').length;
   }
   function applyFolds() {
@@ -1623,7 +2084,14 @@ const Alpha = (function () {
   }
 
   return {
-    LABEL, init() { wrapAll(); render(); },
+    LABEL, init() {
+      const nav = document.getElementById('nav');
+      if (nav && !nav.querySelector('[data-page=evaluation]')) {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.page = 'evaluation'; b.innerHTML = '★ &nbsp; EVALUACIÓN';
+        const adm = nav.querySelector('[data-page=admin]'); nav.insertBefore(b, adm || null);
+      }
+      wrapAll(); render();
+    },
     openFicha, close, printQr, setOwner, countMueble, star, saveEval, openEvalList,
     openBring, toggleBring(v) { st.bring = !!v; render(); }, bringFilter(v) { st.bringFilter = v; render(); }, bring, printBring,
     bellToggle, motiveOk, motiveCancel,
@@ -1632,7 +2100,8 @@ const Alpha = (function () {
     noMovementTab, scoresTab, onReportTab, nomoveLoad, exportNomove, loadHistory, exportScores,
     layoutsForLot, deptMuebles, renderMueblePicker, openSessionFor, _sessionCounted: sessionCounted,
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
-    fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan,
+    fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
+    faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
   };
 })();
