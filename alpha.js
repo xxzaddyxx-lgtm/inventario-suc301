@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.3.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.3.3 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -343,7 +343,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.3.2';
+  const LABEL = 'ALPHA 1.3.3';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
