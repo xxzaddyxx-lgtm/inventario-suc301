@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.3.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.3.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -343,7 +343,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.3.1';
+  const LABEL = 'ALPHA 1.3.2';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1015,6 +1015,10 @@ const Alpha = (function () {
       <h4>REPORTE SEMANAL</h4>
       <div class="muted">CADA LUNES A LAS 7:00 (HORA DE LA PAZ, BCS) SE GUARDA EN DRIVE, CARPETA "INVENTARIO SUC 301 · REPORTES", CON FALTANTES, EXCEDENTES, DIFERENCIAS CONTRA INTELISIS, MOVIMIENTOS DE LA SEMANA Y PUNTAJES. SI EVALUASTE TARDE, GENÉRALO DE NUEVO.</div>
       <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.weeklyNow()">GENERAR REPORTE DE LA SEMANA PASADA AHORA</button></div>
+      <h4>REVISAR CATÁLOGO (CÓDIGOS NO VÁLIDOS)</h4>
+      <div class="muted">BUSCA ARTÍCULOS CUYO CÓDIGO NO ES UN CÓDIGO (EJ. "DESCRIPCIÓN", DE UNA FILA DE TÍTULOS DE UN EXCEL) Y LOS PASA AL ARTÍCULO CORRECTO: EL QUE TIENE LA MISMA DESCRIPCIÓN Y LOTE, O EL CÓDIGO QUE TIENE EL MUEBLE EN ESA POSICIÓN. TAMBIÉN AVISA SI UN CÓDIGO ESTÁ EN DOS FILAS DE LA HOJA. PRIMERO VES LA LISTA.</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.auditCatalog(false)">REVISAR CATÁLOGO</button></div>
+      ${auditBlock()}
       <h4>CORREGIR CÓDIGOS SIN 0 (SEGÚN LOS MUEBLES)</h4>
       <div class="muted">SI EXCEL LE QUITÓ EL 0 A UN CÓDIGO DEL CATÁLOGO, PERO EL MUEBLE LO TIENE CON 0, EL ARTÍCULO PASA AL CÓDIGO CON 0 (CON SUS PIEZAS). ASÍ SE UNEN LOS CÍRCULOS DEL CHECKLIST Y LA LISTA DE INVENTARIOS. PRIMERO VES LA LISTA.</div>
       <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.zeroFix(false)">REVISAR CÓDIGOS SIN 0</button></div>
@@ -1174,8 +1178,12 @@ const Alpha = (function () {
     const _prevCat121 = previewCatalogImport;
     previewCatalogImport = async function () {
       st.mplan = null;
+
       const file = document.getElementById('catalogImportFile')?.files?.[0];   // se toma ANTES de redibujar
       await _prevCat121();
+      // [ALPHA 1.3.2] un "código" sin números (ej. DESCRIPCIÓN, fila de títulos) no se importa
+      const bad = (importPreviewRows || []).filter(it => !/\d/.test(String(it.sku || '')));
+      if (bad.length) { importPreviewRows = importPreviewRows.filter(it => /\d/.test(String(it.sku || ''))); render(); toast(`${bad.length} FILA(S) SIN CÓDIGO VÁLIDO NO SE IMPORTAN: ${bad.slice(0, 3).map(x => x.sku).join(', ')}${bad.length > 3 ? '…' : ''}`); }
       try {
         if (isAdm() && !(db.users || []).length && navigator.onLine) { try { const r = await Sync.api('users.list', {}); db.users = r.users; } catch (e) { /* sin conexión */ } }
         st.mplan = await buildMueblePlan(file);
@@ -1246,6 +1254,7 @@ const Alpha = (function () {
     // [ALPHA 1.2] la lista de Inventarios muestra lo contado en los círculos
     const _detail = renderPhysicalInventoryDetail;
     renderPhysicalInventoryDetail = function (ses) {
+      if (syncManualToCircles(ses)) setTimeout(() => { save(); toast('LO CAPTURADO EN LA LISTA YA ESTÁ TAMBIÉN EN LOS CÍRCULOS.'); }, 0);
       const info = sessionCounted(ses);
       let html = _detail(ses);
       // [ALPHA 1.3.1] las mismas fallas que en los círculos
@@ -1325,6 +1334,8 @@ const Alpha = (function () {
     // [ALPHA 1.2] aviso en el conteo de círculos
     const _draw = drawCount;
     drawCount = function (id) {
+      const c0 = db.counts.find(x => x.id === id);
+      if (c0 && !st.syncingCircles) { const ses0 = activeSessionFor(c0.dept); if (ses0 && syncManualToCircles(ses0)) { st.syncingCircles = true; save(); st.syncingCircles = false; setTimeout(() => toast('LO CAPTURADO EN LA LISTA YA ESTÁ TAMBIÉN EN LOS CÍRCULOS.'), 0); } }
       _draw(id);
       const c = db.counts.find(x => x.id === id), area = document.getElementById('countArea');
       if (!c || !area) return;
@@ -1409,9 +1420,12 @@ const Alpha = (function () {
   function pendingCounts(dept) {
     const latest = {};
     (db.counts || []).forEach(c => {
-      if (c.flow !== 'inv' || (dept && up(c.dept) !== up(dept))) return;
+      const open = up(c.status) !== 'COMPLETADO';
+      if ((c.flow !== 'inv' && !open) || (dept && up(c.dept) !== up(dept))) return;
       const t = Date.parse(c.created || '') || c.id;
-      if (!latest[c.layoutId] || t > latest[c.layoutId].t) latest[c.layoutId] = { c, t };
+      // [ALPHA 1.3.2] el conteo ABIERTO del mueble manda sobre uno ya finalizado
+      const cur = latest[c.layoutId];
+      if (!cur || (open && !cur.open) || (open === cur.open && t > cur.t)) latest[c.layoutId] = { c, t, open };
     });
     return Object.values(latest).map(x => x.c);
   }
@@ -1485,7 +1499,13 @@ const Alpha = (function () {
     const spots = [];
     allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => m.items.forEach(p => { if (up(p.sku) === sku || (C.zeroKey(up(p.sku)) === C.zeroKey(sku) && !db.products.some(q => up(q.sku) === up(p.sku) && up(p.sku) !== sku))) spots.push({ m, pos: p.pos, code: up(p.sku) }); }));
     if (!spots.length) return false;
+    // [ALPHA 1.3.2] si el artículo está en varios muebles (p. ej. uno repetido), va al que tiene el conteo ABIERTO
+    const openIn = m => db.counts.some(x => x.layoutId === m.id && up(x.status) !== 'COMPLETADO');
+    const lastAt = m => Math.max(0, ...db.counts.filter(x => x.layoutId === m.id).map(x => Date.parse(x.created || '') || 0));
+    spots.sort((a, b) => (openIn(b.m) - openIn(a.m)) || (lastAt(b.m) - lastAt(a.m)));
     const countFor = m => {
+      const open = db.counts.filter(x => x.layoutId === m.id && up(x.status) !== 'COMPLETADO' && !(x.appliedSkus || []).includes(sku)).sort((a, b) => (Date.parse(b.created || '') || b.id) - (Date.parse(a.created || '') || a.id))[0];
+      if (open) { if (!open.flow) open.flow = 'inv'; return open; }
       let c = pendingCounts(ses.dept).find(x => x.layoutId === m.id && !(x.appliedSkus || []).includes(sku));
       if (!c) {
         const home = findLayoutAnyLot(m.id);
@@ -1504,6 +1524,27 @@ const Alpha = (function () {
     if (total < others) toast(`${sku} ESTÁ EN ${spots.length} POSICIONES: AJUSTA LAS DEMÁS EN EL CHECKLIST.`);
     c.entries[first.pos] = Object.assign(c.entries[first.pos] || {}, { sku: first.code || sku, qty: q, user: up(db.user), at: new Date().toISOString(), note: c.entries[first.pos]?.note || 'CAPTURADO EN LISTA' });
     return true;
+  }
+
+  /**
+   * [ALPHA 1.3.2] Lo que se capturó en la lista cuando los códigos no coincidían (antes de corregir el 0)
+   * se pasa a los círculos una sola vez. Solo si el círculo está vacío/en 0 o su dato es más viejo.
+   */
+  function syncManualToCircles(ses) {
+    if (!ses || ses.applied || up(ses.status) === 'CERRADO' || !hasModulePermission('checklist') || isSup()) return 0;
+    let n = 0;
+    ses.items.forEach(it => {
+      if (it.floorSrc !== 'manual') return;
+      const sku = up(it.sku), z = C.zeroKey(sku);
+      const spots = [];
+      allMuebles().filter(m => m.dept === up(ses.dept)).forEach(m => (m.items || []).forEach(pp => { if (up(pp.sku) === sku || C.zeroKey(up(pp.sku)) === z) spots.push({ m, pos: pp.pos }); }));
+      if (!spots.length) return;
+      const pend = pendingCounts(ses.dept);
+      const newer = spots.some(sp => { const c = pend.find(x => x.layoutId === sp.m.id); const e = c && c.entries && c.entries[sp.pos]; return e && Number(e.qty) > 0 && (!it.floorAt || Date.parse(e.at || '') > Date.parse(it.floorAt)); });
+      if (newer) return;   // en los círculos hay algo contado después: se respeta
+      if (pushListToCircles(ses, it, Number(it.countedFloor || 0))) { it.floorSrc = 'checklist'; it.floorAt = it.floorAt || new Date().toISOString(); n++; }
+    });
+    return n;
   }
   function openSessionFor(dept) {
     if (!hasModulePermission('inventory') || isSup()) return toast('NO TIENES PERMISO DE INVENTARIOS.');
@@ -1942,6 +1983,35 @@ const Alpha = (function () {
       <button type="button" class="btn" onclick="Alpha.zeroFix(true)">CORREGIR ${z.rows.length} CÓDIGO(S)</button>`;
   }
 
+
+  /* ---------------------- ALPHA 1.3.2 · revisar catálogo ---------------------- */
+  async function auditCatalog(apply) {
+    if (!isAdm()) return toast('SOLO EL ADMINISTRADOR.');
+    if (!online('REVISAR EL CATÁLOGO NECESITA INTERNET.')) return;
+    try {
+      if (Sync.hasPendingWork()) await Sync.syncNow();
+      if (!apply) { st.audit = { loading: true }; render(); st.audit = await call('catalog.audit', { apply: false }); render(); return; }
+      const n = (st.audit && st.audit.rows || []).filter(r => r.target).length;
+      if (!confirm(`¿CORREGIR ${n} ARTÍCULO(S)?\n\nCADA CÓDIGO NO VÁLIDO PASA AL ARTÍCULO CORRECTO CON SUS PIEZAS. EL CÓDIGO MALO SE DESACTIVA (NO SE BORRA) Y QUEDA EN EL KARDEX. LOS MUEBLES, CONTEOS E INVENTARIOS ABIERTOS TAMBIÉN SE CORRIGEN.`)) return;
+      const r = await call('catalog.audit', { apply: true });
+      await Sync.syncNow();
+      st.audit = { done: r.message, rows: [], dupKeys: r.dupKeys || [] }; toast(r.message);
+    } catch (e) { st.audit = null; toast(e.message || 'NO SE PUDO.'); }
+    render();
+  }
+  function auditBlock() {
+    const a = st.audit;
+    if (!a) return '';
+    if (a.loading) return '<div class="empty">REVISANDO…</div>';
+    const dup = (a.dupKeys || []).length ? `<div class="notice alpha-warn">${a.dupKeys.length} CÓDIGO(S) ESTÁN EN DOS FILAS DE LA HOJA PRODUCTOS: ${esc(a.dupKeys.slice(0, 12).join(', '))}${a.dupKeys.length > 12 ? '…' : ''}. LA APP USA LA ÚLTIMA FILA. AVÍSALE A SOPORTE ANTES DE BORRAR FILAS A MANO.</div>` : '';
+    if (a.done) return `<div class="notice">${esc(a.done)}</div>${dup}`;
+    if (!a.rows.length) return `<div class="notice">EL CATÁLOGO ESTÁ BIEN: NO HAY CÓDIGOS NO VÁLIDOS.</div>${dup}`;
+    const ok = a.rows.filter(r => r.target).length;
+    return `<div class="notice alpha-warn">${a.rows.length} ARTÍCULO(S) CON UN CÓDIGO QUE NO ES CÓDIGO (POR EJEMPLO UNA FILA DE TÍTULOS DE UN EXCEL).</div>
+      <div class="tablewrap"><table><thead><tr><th>CÓDIGO ACTUAL</th><th>ARTÍCULO</th><th>LOTE</th><th>PISO</th><th>BODEGA</th><th>PASA A</th><th>CÓMO</th></tr></thead><tbody>${a.rows.map(r => `<tr><td><strong>${esc(r.bad)}</strong></td><td>${esc(r.name)}</td><td>${esc(r.lot)}</td><td>${r.floor}</td><td>${r.warehouse}</td><td><strong>${esc(r.target || '—')}</strong></td><td><small>${esc(r.how)}</small></td></tr>`).join('')}</tbody></table></div>
+      ${dup}${ok ? `<button type="button" class="btn" onclick="Alpha.auditCatalog(true)">CORREGIR ${ok} ARTÍCULO(S)</button>` : ''}`;
+  }
+
   /* ------------------------ ALPHA 1.2.2 · eliminar mueble ------------------------ */
   function deleteMueble(id) {
     if (!isAdm()) return toast('SOLO EL ADMINISTRADOR PUEDE ELIMINAR MUEBLES.');
@@ -2184,7 +2254,7 @@ const Alpha = (function () {
     layoutsForLot, deptMuebles, renderMueblePicker, openSessionFor, _sessionCounted: sessionCounted,
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
-    faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
+    faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, auditCatalog, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
   };
 })();
