@@ -832,7 +832,7 @@ function checklist() {
     `<div class="card">
       <div class="field" style="margin-top:0"><label>BUSCADOR RÁPIDO EN EXHIBICIÓN (SKU, ARTÍCULO O LOTE)</label>
         <input type="text" value="${esc(checklistSearch)}" placeholder="ESCRIBE UN SKU O NOMBRE PARA UBICAR SU DEPARTAMENTO Y LOTE..."
-          oninput="checklistSearch=up(this.value);render()">
+          oninput="if(window.Alpha){Alpha.checklistSearchInput(this.value)}else{checklistSearch=up(this.value);render()}">
       </div>
       ${q ? `<div class="notice">COINCIDENCIAS (${quickMatches.length}): ${quickMatches.length
         ? quickMatches.map(m => `<button type="button" class="btn small secondary" style="margin:2px" onclick="applyQuickScan('${esc(m.sku)}','checklist')">${esc(m.sku)} · ${esc(m.name)} (${esc(m.dept)} / ${esc(m.lot)})</button>`).join('')
@@ -1053,7 +1053,7 @@ function warehouse() {
   return head('BODEGA', 'FILTRA POR DEPARTAMENTO > LOTE > ARTÍCULO, REGISTRA MOVIMIENTOS Y EXPORTA A EXCEL.') +
     renderScanBar('warehouse') +
     `<div class="card"><h3>REGISTRAR MOVIMIENTO DE BODEGA</h3><div class="formrow">
-      <div class="field"><label>ARTÍCULO / SKU (ORDEN ALFABÉTICO)</label><select id="whSku">${selectProducts.map(p => `<option value="${esc(p.sku)}">${esc(p.name)} — ${esc(p.sku)} (${esc(p.lot)})</option>`).join('')}</select></div>
+      ${window.Alpha ? Alpha.moveSelectors() : `<div class="field"><label>ARTÍCULO / SKU (ORDEN ALFABÉTICO)</label><select id="whSku">${selectProducts.map(p => `<option value="${esc(p.sku)}">${esc(p.name)} — ${esc(p.sku)} (${esc(p.lot)})</option>`).join('')}</select></div>`}
       <div class="field"><label>TIPO DE MOVIMIENTO</label><select id="whType"><option value="ENTRADA">ENTRADA</option><option value="SALIDA POR VENTA">SALIDA POR VENTA</option><option value="SALIDA POR RESURTIDO">SALIDA POR RESURTIDO (TRASPASO A PISO)</option></select></div>
       <div class="field"><label>CANTIDAD</label><input id="whQty" type="number" min="1" step="1" value="1"></div>
       <div class="field"><label>REFERENCIA / MOTIVO</label><input id="whNote" placeholder="FACTURA, RECEPCIÓN O RESURTIDO"></div>

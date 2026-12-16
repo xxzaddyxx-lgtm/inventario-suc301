@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.3.4 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.4 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -262,6 +262,29 @@ const AlphaCore = (function () {
    * Lee el reporte de inventario de bodega por POSICIÓN (sin fila de títulos):
    * C = vendedor, D = fecha, G = SKU, H = lote, K = cantidad. Las demás columnas se ignoran.
    */
+  const CP1252 = { 0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A, 0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E,
+    0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C, 0x017E: 0x9E, 0x0178: 0x9F };
+  /** [ALPHA 1.4] Repara texto con acentos/Ñ mal leídos ("ESPAÃ‘OL" → "ESPAÑOL"). Si no se puede, lo deja igual. */
+  function fixText(v) {
+    const s = String(v == null ? '' : v);
+    if (!/[ÃÂ][\u0080-\u00BF\u2010-\u203A\u20AC\u2122\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC]/.test(s)) return s;
+    const bytes = [];
+    for (const ch of s) {
+      const c = ch.codePointAt(0);
+      if (c < 0x100) bytes.push(c); else if (CP1252[c] !== undefined) bytes.push(CP1252[c]); else return s;
+    }
+    let out = '', i = 0;
+    while (i < bytes.length) {
+      const b = bytes[i];
+      if (b < 0x80) { out += String.fromCharCode(b); i++; continue; }
+      const n = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : b >= 0xC0 ? 1 : -1;
+      if (n < 0 || i + n > bytes.length - 1) return s;
+      let cp = b & (0x3F >> n);
+      for (let k = 1; k <= n; k++) { const cb = bytes[i + k]; if ((cb & 0xC0) !== 0x80) return s; cp = (cp << 6) | (cb & 0x3F); }
+      out += String.fromCodePoint(cp); i += n + 1;
+    }
+    return out;
+  }
   function parseWarehouseRows(aoa) {
     const rows = [];
     let vendor = '', date = '', skipped = 0;
@@ -275,7 +298,7 @@ const AlphaCore = (function () {
       if (qty < 0 || Math.round(qty) !== qty) { skipped++; return; }
       if (!vendor && r[2] !== undefined && r[2] !== '') vendor = U(r[2]);
       if (!date && r[3] !== undefined && r[3] !== '') date = normDate(r[3]);
-      rows.push({ sku, lot: U(r[7]), qty });
+      rows.push({ sku, lot: U(fixText(r[7])), qty });
     });
     const merged = {};
     const order = [];
@@ -331,7 +354,7 @@ const AlphaCore = (function () {
 
   return { DEFAULTS, MOTIVES, zeroKey, skuIndex, resolveSku, CRITERIA, config, minOf, maxOf, target, light, muebles, lastCounts, daysSince, staleLevel, toBring, bySku,
     weekOf, addDays, ymd, evalPct, scores, pendingEvaluations, parseWarehouseRows, normDate, canonical,
-    FAULTS, SIN_SURTIR, cycles, deadlineOf, faultsOf, pendingSurtido, cycleScores };
+    FAULTS, SIN_SURTIR, cycles, deadlineOf, faultsOf, pendingSurtido, cycleScores, fixText };
 })();
 
 /* =====================================================================================
@@ -343,7 +366,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.3.4';
+  const LABEL = 'ALPHA 1.4';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -383,7 +406,7 @@ const Alpha = (function () {
   function scopeMuebles() { const mine = mineIds(); const all = allMuebles(); return mine.length && !isAdm() && !isSup() ? all.filter(m => mine.includes(m.id)) : all; }
 
   /* ---------------------------------- solo consulta (SUPERVISOR) ---------------------------------- */
-  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose|faultFromList)|showCounts|closeSideMenu|logoutSession|syncNow/;
+  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose|faultFromList|genSet|mvSet|checklistSearchInput|softRefresh)|showCounts|closeSideMenu|logoutSession|syncNow/;
   function applyReadOnly() {
     if (!isSup() || db.loggedOut || document.body.classList.contains('login-mode')) return;
     document.querySelectorAll('#view button, #view input, #view select, #view textarea, #alphaModal button, #alphaModal input, #alphaModal select, #alphaModal textarea').forEach(el => {
@@ -831,6 +854,34 @@ const Alpha = (function () {
       <div class="actions"><button type="button" class="btn danger" onclick="Alpha.countAction('confirm')">CONFIRMAR Y REEMPLAZAR BODEGA</button><button type="button" class="btn secondary" onclick="Alpha.close()">REVISAR DESPUÉS</button></div>`);
   }
 
+  /* ---------------- ALPHA 1.4 · REGISTRAR MOVIMIENTO con DEPARTAMENTO › LOTE › ARTÍCULO ---------------- */
+  function mvState() { return (st.mv = st.mv || { dept: '', lot: '', sku: '' }); }
+  function mvLotOpts(m) { return `<option value="">TODOS LOS LOTES</option>` + (m.dept ? getSortedLots(m.dept, false) : []).map(l => `<option value="${esc(l.name)}" ${m.lot === up(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join(''); }
+  function mvSkuOpts(m) {
+    if (!m.dept) return '<option value="">— PRIMERO ESCOGE DEPARTAMENTO (O ESCANEA) —</option>';
+    const list = getFilteredProducts({ dept: m.dept, lot: m.lot });
+    if (!list.length) return '<option value="">SIN ARTÍCULOS</option>';
+    return list.map(p => `<option value="${esc(p.sku)}" ${m.sku === up(p.sku) ? 'selected' : ''}>${esc(p.name)} — ${esc(p.sku)}${m.lot ? '' : ' (' + esc(p.lot) + ')'}</option>`).join('');
+  }
+  function moveSelectors() {
+    const m = mvState();
+    return `<div class="field"><label>1. DEPARTAMENTO</label><select id="whMvDept" onchange="Alpha.mvSet('dept',this.value)"><option value="">— ESCOGE —</option>${getSortedDepts(false).map(d => `<option value="${esc(d)}" ${m.dept === up(d) ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+      <div class="field"><label>2. LOTE</label><select id="whMvLot" onchange="Alpha.mvSet('lot',this.value)">${mvLotOpts(m)}</select></div>
+      <div class="field"><label>3. ARTÍCULO / SKU</label><select id="whSku" onchange="Alpha.mvSet('sku',this.value)">${mvSkuOpts(m)}</select></div>`;
+  }
+  /** Cambia los selectores en su lugar (sin redibujar la pantalla). */
+  function mvSet(k, v) {
+    const m = mvState();
+    v = up(v);
+    if (k === 'dept') { m.dept = v; m.lot = ''; m.sku = ''; }
+    else if (k === 'lot') { m.lot = v; m.sku = ''; }
+    else m.sku = v;
+    const l = document.getElementById('whMvLot'), s = document.getElementById('whSku');
+    if (k !== 'sku' && l) l.innerHTML = mvLotOpts(m);
+    if (k !== 'sku' && s) { s.innerHTML = mvSkuOpts(m); m.sku = up(s.value || ''); }
+  }
+  function mvFromProduct(p) { const m = mvState(); m.dept = up(p.dept); m.lot = up(p.lot); m.sku = up(p.sku); }
+
   function quickPanel() {
     if (!st.quick) return '';
     const total = st.quickList.reduce((a, x) => a + x.qty, 0);
@@ -840,6 +891,14 @@ const Alpha = (function () {
         <div class="field"><label>1. ESCANEA EL CÓDIGO</label><input id="qkCode" autocomplete="off" placeholder="ESCANEA O ESCRIBE EL SKU" onkeydown="if(event.key==='Enter'){event.preventDefault();Alpha.quickCode()}"></div>
         <div class="field"><label>2. CANTIDAD Y ENTER</label><input id="qkQty" type="number" min="1" step="1" value="1" onkeydown="if(event.key==='Enter'){event.preventDefault();Alpha.quickAdd()}"></div>
       </div>
+      <div class="alpha-qk-cam">
+        <div class="alpha-seg" role="group" aria-label="FORMA DE CAPTURA">
+          <button type="button" id="qkModePz" class="${qkMode() === 'pz' ? 'on' : ''}" onclick="Alpha.setQkMode('pz')">📦 POR PIEZA</button>
+          <button type="button" id="qkModeQty" class="${qkMode() === 'qty' ? 'on' : ''}" onclick="Alpha.setQkMode('qty')">🔢 POR CANTIDAD</button>
+        </div>
+        <button type="button" class="btn" id="qkCamBtn" onclick="Alpha.camOpen()">📷 ESCANEAR CON CÁMARA</button>
+      </div>
+      <div class="footnote">${qkMode() === 'pz' ? 'POR PIEZA: CADA LECTURA SUMA 1.' : 'POR CANTIDAD: ESCANEAS Y ESCRIBES CUÁNTAS PIEZAS.'} SE QUEDA ASÍ HASTA QUE LO CAMBIES.</div>
       <div id="qkMsg" class="muted"></div>
       <h4>CAPTURADO EN ESTA SESIÓN (${st.quickList.length} ARTÍCULOS · ${total} PZAS)</h4>
       ${st.quickList.length ? `<div class="tablewrap"><table><thead><tr><th>SKU</th><th>DESCRIPCIÓN</th><th>CANT.</th></tr></thead><tbody>${st.quickList.slice().reverse().map(x => `<tr><td>${esc(x.sku)}</td><td>${esc(x.name)}</td><td><strong>+${x.qty}</strong></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">AÚN NO HAY CAPTURAS.</div>'}
@@ -862,16 +921,142 @@ const Alpha = (function () {
     const q = Number(document.getElementById('qkQty').value);
     if (!p) return;
     if (!Number.isInteger(q) || q < 1) return toast('CANTIDAD INVÁLIDA.');
-    p.warehouse += q;
-    db.moves.push({ id: Date.now(), sku: p.sku, type: 'ENTRADA', qty: q, note: 'MODO RÁPIDO' + (st.quickRef ? ' · ' + up(st.quickRef) : ''), at: new Date().toISOString(), user: up(db.user) });
-    st.quickList.push({ sku: p.sku, name: p.name, qty: q });
+    quickPush(p, q);
     st.quickSku = null;
     save(); render();
     setTimeout(() => { const c = document.getElementById('qkCode'); if (c) { c.value = ''; c.focus(); } const m = document.getElementById('qkMsg'); if (m) m.innerHTML = `${pill('green', '✔ ' + p.sku)} ${esc(p.name)} · +${q} REGISTRADO`; }, 30);
   }
+  function quickPush(p, q) {
+    p.warehouse += q;
+    db.moves.push({ id: Date.now() + Math.floor(Math.random() * 1000), sku: p.sku, type: 'ENTRADA', qty: q, note: 'MODO RÁPIDO' + (st.quickRef ? ' · ' + up(st.quickRef) : ''), at: new Date().toISOString(), user: up(db.user) });
+    // POR PIEZA: lecturas seguidas del mismo artículo se juntan en un renglón
+    const last = st.quickList[st.quickList.length - 1];
+    if (last && last.sku === p.sku && last.cam && q === 1 && last.mode === 'pz') { last.qty += 1; last.parts = (last.parts || 1) + 1; }
+    else st.quickList.push({ sku: p.sku, name: p.name, qty: q, cam: !!st.cam, mode: st.cam ? qkMode() : '' });
+  }
+  /* ---------------- ALPHA 1.4 · cámara continua en MODO RÁPIDO ---------------- */
+  const QK_MODE = 'suc301.alpha.qkmode';
+  function qkMode() { try { return localStorage.getItem(QK_MODE) === 'qty' ? 'qty' : 'pz'; } catch (e) { return st.qkMode || 'pz'; } }
+  function setQkMode(m) {
+    m = m === 'qty' ? 'qty' : 'pz';
+    st.qkMode = m;
+    try { localStorage.setItem(QK_MODE, m); } catch (e) { /* */ }
+    if (st.cam) { st.cam.pending = null; camPaint(); }
+    render();
+  }
+  function beep(ok) {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext;
+      if (A) {
+        st.audio = st.audio || new A();
+        const o = st.audio.createOscillator(), g = st.audio.createGain();
+        o.frequency.value = ok ? 1320 : 260; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.12;
+        o.connect(g); g.connect(st.audio.destination); o.start(); o.stop(st.audio.currentTime + (ok ? 0.09 : 0.3));
+      }
+    } catch (e) { /* */ }
+    try { if (navigator.vibrate) navigator.vibrate(ok ? 60 : [80, 60, 80]); } catch (e) { /* */ }
+  }
+  function camSheet() {
+    let el = document.getElementById('alphaCam');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'alphaCam'; el.className = 'alpha-cam';
+    el.innerHTML = `<div class="alpha-cam-box">
+      <div class="alpha-cam-top"><strong>📷 MODO RÁPIDO · CÁMARA</strong><button type="button" class="btn small" onclick="Alpha.camClose()">TERMINAR</button></div>
+      <div class="alpha-seg alpha-cam-seg"><button type="button" data-m="pz" onclick="Alpha.setQkMode('pz')">📦 POR PIEZA</button><button type="button" data-m="qty" onclick="Alpha.setQkMode('qty')">🔢 POR CANTIDAD</button></div>
+      <div class="alpha-cam-video"><video id="alphaCamVideo" playsinline muted autoplay></video><div class="alpha-cam-aim"></div></div>
+      <div id="alphaCamLast" class="alpha-cam-last">APUNTA AL CÓDIGO DE BARRAS.</div>
+      <div id="alphaCamQty" class="alpha-cam-qty hide"><label>CANTIDAD</label><input id="alphaCamQtyIn" type="number" min="1" step="1" inputmode="numeric" onkeydown="if(event.key==='Enter'){event.preventDefault();Alpha.camQtyOk()}"><button type="button" class="btn" onclick="Alpha.camQtyOk()">AGREGAR</button><button type="button" class="btn secondary" onclick="Alpha.camQtyCancel()">OTRO</button></div>
+      <div id="alphaCamSum" class="alpha-cam-sum"></div>
+    </div>`;
+    document.body.appendChild(el);
+    return el;
+  }
+  function camPaint(msg, kind) {
+    const c = st.cam;
+    if (!c) return;
+    const el = camSheet();
+    el.querySelectorAll('.alpha-cam-seg button').forEach(b => b.classList.toggle('on', b.dataset.m === qkMode()));
+    if (msg != null) { const l = document.getElementById('alphaCamLast'); l.innerHTML = msg; l.className = 'alpha-cam-last ' + (kind || ''); }
+    const q = document.getElementById('alphaCamQty');
+    q.classList.toggle('hide', !c.pending);
+    const total = st.quickList.reduce((a, x) => a + x.qty, 0);
+    document.getElementById('alphaCamSum').textContent = `EN ESTA SESIÓN: ${st.quickList.length} RENGLÓN(ES) · ${total} PZAS`;
+  }
+  async function camOpen() {
+    if (isSup()) return toast('EL SUPERVISOR SOLO PUEDE CONSULTAR.');
+    if (!navigator.mediaDevices?.getUserMedia || !('BarcodeDetector' in window)) return toast('CÁMARA NO SOPORTADA EN ESTE NAVEGADOR: USA EL LECTOR O ESCRIBE EL CÓDIGO.');
+    if (st.cam) return;
+    try { if (typeof stopCameraScanner === 'function') stopCameraScanner(); } catch (e) { /* */ }
+    st.cam = { last: '', at: 0, pending: null, busy: false };
+    camSheet(); camPaint('ABRIENDO CÁMARA…');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      if (!st.cam) { stream.getTracks().forEach(t => t.stop()); return; }
+      st.cam.stream = stream;
+      const v = document.getElementById('alphaCamVideo');
+      v.srcObject = stream;
+      try { await v.play(); } catch (e) { /* */ }
+      const det = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'itf', 'qr_code'] });
+      camPaint('APUNTA AL CÓDIGO DE BARRAS.');
+      st.cam.timer = setInterval(async () => {
+        const c = st.cam;
+        if (!c || c.busy || c.pending || v.readyState < 2) return;
+        c.busy = true;
+        try { const r = await det.detect(v); if (r && r.length) camRead(r[0].rawValue); } catch (e) { /* */ }
+        if (st.cam) st.cam.busy = false;
+      }, 220);
+    } catch (e) { camClose(); toast('NO SE PUDO ABRIR LA CÁMARA (REVISA EL PERMISO).'); }
+  }
+  function camRead(raw) {
+    const c = st.cam;
+    if (!c) return;
+    const v = up(raw).replace(/\s+/g, '');
+    if (!v) return;
+    const now = Date.now();
+    if (v === c.last && now - c.at < 1300) return;      // la misma etiqueta frente a la cámara no cuenta doble
+    c.last = v; c.at = now;
+    const p = locateProductByCode(v);
+    if (!p) { beep(false); camPaint(`<span class="pill black">NO EXISTE: ${esc(v)}</span> NO SE SUMÓ NADA.`, 'bad'); return; }
+    if (qkMode() === 'qty') {
+      c.pending = p;
+      beep(true);
+      camPaint(`${pill('green', p.sku)} ${esc(p.name)}<br>¿CUÁNTAS PIEZAS?`, 'ask');
+      const inp = document.getElementById('alphaCamQtyIn'); inp.value = ''; setTimeout(() => inp.focus(), 20);
+      return;
+    }
+    camAdd(p, 1);
+  }
+  function camAdd(p, q) {
+    quickPush(p, q);
+    save(); render();
+    beep(true);
+    const mine = st.quickList.filter(x => x.sku === p.sku).reduce((a, x) => a + x.qty, 0);
+    camPaint(`${pill('green', '✔ +' + q)} <strong>${esc(p.name)}</strong> · ${esc(p.sku)}<br>LLEVAS <strong>${mine}</strong> PZ DE ESTE ARTÍCULO · BODEGA AHORA ${p.warehouse}`, 'ok');
+  }
+  function camQtyOk() {
+    const c = st.cam;
+    if (!c || !c.pending) return;
+    const q = Number(document.getElementById('alphaCamQtyIn').value);
+    if (!Number.isInteger(q) || q < 1) { beep(false); return toast('CANTIDAD INVÁLIDA.'); }
+    const p = db.products.find(x => x.sku === c.pending.sku) || c.pending;
+    c.pending = null; c.last = ''; 
+    camAdd(p, q);
+  }
+  function camQtyCancel() { if (st.cam) { st.cam.pending = null; st.cam.last = ''; camPaint('APUNTA AL CÓDIGO DE BARRAS.'); } }
+  function camClose() {
+    const c = st.cam;
+    st.cam = null;
+    if (c) { clearInterval(c.timer); try { (c.stream ? c.stream.getTracks() : []).forEach(t => t.stop()); } catch (e) { /* */ } }
+    const el = document.getElementById('alphaCam');
+    if (el) el.remove();
+    if (page === 'warehouse') render();
+  }
   function quickUndo() {
-    const last = st.quickList.pop();
+    let last = st.quickList[st.quickList.length - 1];
     if (!last) return;
+    if (last.parts > 1) { last.parts--; last.qty--; last = { sku: last.sku, name: last.name, qty: 1 }; }
+    else st.quickList.pop();
     const p = db.products.find(x => x.sku === last.sku);
     if (p) {
       p.warehouse = Math.max(0, p.warehouse - last.qty);
@@ -881,7 +1066,7 @@ const Alpha = (function () {
     render(); toast('SE DESHIZO: ' + last.sku + ' (' + last.qty + ' PZ).');
     setTimeout(() => document.getElementById('qkCode')?.focus(), 30);
   }
-  function quickToggle(v) { st.quick = !!v; if (!v) { st.quickList = []; st.quickSku = null; } render(); if (v) setTimeout(() => document.getElementById('qkCode')?.focus(), 40); }
+  function quickToggle(v) { if (!v && st.cam) camClose(); st.quick = !!v; if (!v) { st.quickList = []; st.quickSku = null; } render(); if (v) setTimeout(() => document.getElementById('qkCode')?.focus(), 40); }
 
   function unknownCard() {
     const u = st.unknown;
@@ -890,7 +1075,7 @@ const Alpha = (function () {
     return `<div class="card alpha-card"><h3>SKU NO ENCONTRADOS (${u.length}) <button type="button" class="btn small secondary" onclick="Alpha.refreshUnknown()">ACTUALIZAR</button></h3>
       <div class="muted">CÓDIGOS QUE VINIERON EN UN EXCEL PERO NO EXISTEN EN EL CATÁLOGO. NO MOVIERON EXISTENCIAS. TAMBIÉN ESTÁN EN LA PESTAÑA "SKU NO ENCONTRADOS" DE SHEETS.</div>
       ${ready.length ? `<div class="notice">${ready.length} YA SE DIERON DE ALTA EN EL CATÁLOGO: PUEDES AGREGAR SUS PIEZAS A BODEGA.</div>` : ''}
-      <div class="tablewrap alpha-scroll"><table><thead><tr><th>SKU</th><th>LOTE</th><th>CANTIDAD</th><th>VENDEDOR</th><th>ARCHIVO</th><th>ACCIÓN</th></tr></thead><tbody>${u.slice(0, 200).map(x => `<tr class="${x.inCatalog ? '' : 'alpha-unknown'}"><td>${esc(x.sku)}${x.note ? `<br><small>${esc(x.note)}</small>` : ''}</td><td>${esc(x.lot)}</td><td>${x.qty}</td><td>${esc(x.vendor)}</td><td>${esc(x.file)}</td>
+      <div class="tablewrap alpha-scroll"><table><thead><tr><th>SKU</th><th>LOTE</th><th>CANTIDAD</th><th>VENDEDOR</th><th>ARCHIVO</th><th>ACCIÓN</th></tr></thead><tbody>${u.slice(0, 200).map(x => `<tr class="${x.inCatalog ? '' : 'alpha-unknown'}"><td>${esc(x.sku)}${x.note ? `<br><small>${esc(x.note)}</small>` : ''}</td><td>${esc(C.fixText(x.lot))}</td><td>${x.qty}</td><td>${esc(x.vendor)}</td><td>${esc(x.file)}</td>
         <td>${x.inCatalog && isAdm() ? `<button type="button" class="btn small" onclick="Alpha.unknownApply('${esc(x.sku)}',true)">AGREGAR ${x.qty} PZ</button> <button type="button" class="btn small secondary" onclick="Alpha.unknownApply('${esc(x.sku)}',false)">QUITAR</button>` : (x.inCatalog ? 'YA EN CATÁLOGO' : '—')}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
   async function unknownApply(sku, add) {
@@ -1148,6 +1333,7 @@ const Alpha = (function () {
     applyQuickScan = function (code, target) {
       const v = up(code);
       if (v.startsWith(QR_PREFIX)) { scanQuery = ''; return openFicha(v.slice(QR_PREFIX.length)); }
+      if ((target || page) === 'warehouse' && v) { const f = locateProductByCode(v); if (f) mvFromProduct(f); }   // [ALPHA 1.4] llena DEPTO › LOTE › ARTÍCULO
       return _scan(code, target);
     };
     // [ALPHA 1.2] modo rápido / escáner: código sin el 0 inicial encuentra el artículo correcto
@@ -1237,6 +1423,17 @@ const Alpha = (function () {
         return s && !s.applied && !isSup() && (isAdm() || up(s.createdBy) === up(db.user)) ? all + ` <button type="button" class="btn small danger" onclick="Alpha.deletePhys(${id})">BORRAR</button>` : all;
       });
     };
+    // [ALPHA 1.4] cerrar el inventario general avisa qué departamentos no se autorizaron
+    const _closePhys = closePhysicalInventory;
+    closePhysicalInventory = function (invId) {
+      const g = db.physicalInventories.find(x => x.id === invId);
+      if (g && g.general && up(g.status) !== 'CERRADO') {
+        const pend = genPendingDepts(g);
+        if (!confirm(`¿CERRAR EL INVENTARIO GENERAL ${g.date}?${pend.length ? `\n\n⚠ ${pend.length} DEPARTAMENTO(S) SIN AUTORIZAR: ${pend.join(', ')}.\nSUS DIFERENCIAS NO SE APLICAN.` : '\n\nTODOS LOS DEPARTAMENTOS ESTÁN AUTORIZADOS.'}`)) return;
+        g.pendingAtClose = pend;
+      }
+      return _closePhys(invId);
+    };
     // [ALPHA 1.2] FINALIZAR ya no cambia el piso: el conteo queda listo y el ADMIN lo autoriza en Inventarios.
     finishCount = function (id) {
       const c = db.counts.find(x => x.id === id);
@@ -1253,13 +1450,19 @@ const Alpha = (function () {
     };
     // [ALPHA 1.2] la lista de Inventarios muestra lo contado en los círculos
     const _detail = renderPhysicalInventoryDetail;
-    renderPhysicalInventoryDetail = function (ses) {
-      if (syncManualToCircles(ses)) setTimeout(() => { save(); toast('LO CAPTURADO EN LA LISTA YA ESTÁ TAMBIÉN EN LOS CÍRCULOS.'); }, 0);
-      const info = sessionCounted(ses);
-      let html = _detail(ses);
+    renderPhysicalInventoryDetail = function (ses0) {
+      if (ses0.general) return generalDetail(ses0, _detail, detailCore);
+      return detailCore(ses0, _detail);
+    };
+    function detailCore(ses, _detail, viewOf) {
+      if (syncManualToCircles(viewOf ? viewOf.parent : ses)) setTimeout(() => { save(); toast('LO CAPTURADO EN LA LISTA YA ESTÁ TAMBIÉN EN LOS CÍRCULOS.'); }, 0);
+      const info0 = sessionCounted(viewOf ? viewOf.parent : ses);
+      const info = viewOf ? (info0.byDept[viewOf.dept] || { bySku: {}, counts: [], open: 0, muebles: 0, manual: 0, fromChecklist: 0 }) : info0;
+      let html = _detail(viewOf || ses);
+      if (viewOf) ses = viewOf;
       // [ALPHA 1.3.1] las mismas fallas que en los círculos
       ses.items.forEach(it => {
-        const fc = listFaultCell(it.sku, ses.dept);
+        const fc = listFaultCell(it.sku, itemDept(it, ses));
         if (fc) html = html.replace(`<td>${esc(it.sku)}</td><td>${esc(it.name)}</td>`, `<td>${esc(it.sku)}</td><td>${esc(it.name)}${fc}</td>`);
       });
       if (ses.applied || up(ses.status) === 'CERRADO') return html;
@@ -1267,19 +1470,20 @@ const Alpha = (function () {
         const x = info.bySku[up(it.sku)];
         if (!x) return;
         const tag = `<br><small class="alpha-src">${x.src === 'checklist' ? '● CHECKLIST · ' + esc(x.muebles.join(', ')) + (x.pendingMuebles ? ` · FALTA CONTAR ${x.pendingMuebles} MUEBLE(S)` : '') : '✎ CAPTURADO EN LA LISTA'}</small>`;
-        const fc = listFaultCell(it.sku, ses.dept);
+        const fc = listFaultCell(it.sku, itemDept(it, ses));
         html = html.replace(`<td>${esc(it.sku)}</td><td>${esc(it.name)}${fc}</td>`, `<td>${esc(it.sku)}</td><td>${esc(it.name)}${fc}${tag}</td>`);
       });
       const note = `<div class="notice alpha-sync">UN SOLO CONTEO, DOS VISTAS: LO CONTADO EN LOS CÍRCULOS DEL CHECKLIST APARECE AQUÍ EN PISO, Y LO QUE CAPTURES AQUÍ MUEVE LOS CÍRCULOS.
         ${info.muebles ? `<strong>${info.muebles}</strong> MUEBLE(S) CONTADOS EN CHECKLIST · <strong>${info.fromChecklist}</strong> ARTÍCULO(S) DESDE CHECKLIST · ` : ''}<strong>${info.manual}</strong> CAPTURADO(S) EN LISTA.
         ${info.open ? `<br>⚠ HAY ${info.open} MUEBLE(S) CON CONTEO SIN FINALIZAR.` : ''} AL AUTORIZAR SOLO CAMBIAN LOS ARTÍCULOS CONTADOS; LOS DEMÁS NO SE TOCAN.</div>`;
       return html.replace('<div class="tablewrap" style="margin-top:12px">', note + '<div class="tablewrap" style="margin-top:12px">');
-    };
+    }
     // [ALPHA 1.2] lo que se captura en la lista mueve los círculos del mueble
     const _upd = updatePhysItemSilent;
     updatePhysItemSilent = function (invId, posKey, field, rawVal) {
       const ses = db.physicalInventories.find(x => x.id === invId);
       const it = ses?.items.find(x => x.posKey === posKey);
+      if (ses && it && ses.general && (ses.doneDepts || {})[itemDept(it)]) { toast(itemDept(it) + ' YA SE AUTORIZÓ: NO SE PUEDE CAMBIAR.'); return false; }
       const ok = _upd(invId, posKey, field, rawVal);
       if (!ok || !ses || !it) return ok;
       if (field === 'countedWarehouse') { it.whSrc = 'manual'; return ok; }
@@ -1293,6 +1497,7 @@ const Alpha = (function () {
     const _auth = authorizeAndApplyPhysDiffs;
     authorizeAndApplyPhysDiffs = async function (invId) {
       const ses = db.physicalInventories.find(x => x.id === invId);
+      if (ses && ses.general) return authorizeDept(invId, st.genDept || genDepts(ses).find(d => !(ses.doneDepts || {})[d]));
       if (!isAdmin() || !ses || ses.applied) return _auth(invId);
       const info = sessionCounted(ses);
       if (info.open && !confirm(`HAY ${info.open} MUEBLE(S) CON CONTEO SIN FINALIZAR. ¿AUTORIZAR DE TODOS MODOS CON LO QUE LLEVAN?`)) return;
@@ -1352,15 +1557,17 @@ const Alpha = (function () {
     // [ALPHA 1.2] Inventarios: aviso de muebles contados que esperan autorización
     const _inv2 = inventory;
     inventory = function () {
-      const h = _inv2();
+      let h = _inv2();
+      // [ALPHA 1.4] ya no se abre uno por departamento: un solo inventario general
+      h = h.replace(/<div class="card"><h3>ABRIR NUEVO INVENTARIO FÍSICO POR FECHA<\/h3>[\s\S]*?INICIAR INVENTARIO FÍSICO<\/button>\s*<\/div>/, generalCard());
       const pend = pendingByDept();
       const depts = Object.keys(pend).filter(d => pend[d].length);
       if (!depts.length) return h;
       const card = `<div class="card alpha-card alpha-sync"><h3>CONTEOS DEL CHECKLIST QUE ESPERAN AUTORIZACIÓN</h3>
         ${depts.map(d => { const ses = activeSessionFor(d); return `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-top:6px"><div><strong>${esc(d)}</strong> · ${pend[d].length} MUEBLE(S): ${esc(pend[d].map(c => up(c.layoutName || '')).slice(0, 6).join(', '))}${pend[d].length > 6 ? '…' : ''}</div>
-          ${ses ? `<button type="button" class="btn small secondary" onclick="openPhysicalInventory(${ses.id})">VER EN INVENTARIO ${esc(ses.date)}</button>` : (hasModulePermission('inventory') && !isSup() ? `<button type="button" class="btn small" onclick="Alpha.openSessionFor('${esc(d)}')">ABRIR INVENTARIO DE ${esc(d)}</button>` : '')}</div>`; }).join('')}
+          ${ses ? `<button type="button" class="btn small secondary" onclick="${ses.general ? `Alpha.openGeneralFor('${esc(d)}')` : `openPhysicalInventory(${ses.id})`}">VER EN INVENTARIO ${esc(ses.date)}</button>` : (openGeneral() ? '<span class="muted">YA AUTORIZADO · LO NUEVO VA AL SIGUIENTE INVENTARIO</span>' : (hasModulePermission('inventory') && !isSup() ? `<button type="button" class="btn small" onclick="Alpha.openGeneralFor('${esc(d)}')">ABRIR INVENTARIO GENERAL</button>` : ''))}</div>`; }).join('')}
         <div class="footnote">LOS MUEBLES CONTADOS CON LOS CÍRCULOS APARECEN EN LA LISTA DEL INVENTARIO DE SU DEPARTAMENTO. LAS EXISTENCIAS CAMBIAN AL AUTORIZAR.</div></div>`;
-      const i = h.indexOf('<div class="card"><h3>ABRIR NUEVO INVENTARIO FÍSICO');
+      const i = h.indexOf('<div class="card alpha-card alpha-general-card">');
       return i < 0 ? h + card : h.slice(0, i) + card + h.slice(i);
     };
   }
@@ -1439,6 +1646,8 @@ const Alpha = (function () {
     return out;
   }
   function activeSessionFor(dept) {
+    const g = openGeneral();
+    if (g) return g.doneDepts && g.doneDepts[up(dept)] ? null : subOf(g, up(dept));
     return (db.physicalInventories || []).filter(s => !s.applied && up(s.status) !== 'CERRADO' && up(s.dept) === up(dept)).sort((a, b) => b.id - a.id)[0] || null;
   }
   /**
@@ -1454,6 +1663,17 @@ const Alpha = (function () {
     return s => { const k = up(s); if (exact.has(k)) return k; const t = z[C.zeroKey(k)] || []; return t.length === 1 ? t[0] : k; };
   }
   function sessionCounted(ses) {
+    if (!ses.general || ses.parent) return sessionCounted0(ses);
+    const out = { bySku: {}, counts: [], open: 0, muebles: 0, manual: 0, fromChecklist: 0, byDept: {} };
+    genDepts(ses).forEach(d => {
+      if ((ses.doneDepts || {})[d]) return;
+      const r = sessionCounted0(subOf(ses, d));
+      Object.assign(out.bySku, r.bySku); out.counts.push(...r.counts);
+      out.open += r.open; out.muebles += r.muebles; out.manual += r.manual; out.fromChecklist += r.fromChecklist; out.byDept[d] = r;
+    });
+    return out;
+  }
+  function sessionCounted0(ses) {
     const inScope = new Set(ses.items.map(it => up(it.sku)));
     const canon = canonFor(ses.items.map(it => it.sku));
     const bySku = {};
@@ -1494,6 +1714,7 @@ const Alpha = (function () {
   }
   /** Lleva a los círculos un piso capturado en la lista. Devuelve false si el artículo no está en ningún mueble. */
   function pushListToCircles(ses, it, total) {
+    if (ses.general && !ses.parent) ses = subOf(ses, itemDept(it));
     if (!hasModulePermission('checklist')) return false;
     const sku = up(it.sku);
     const spots = [];
@@ -1531,6 +1752,7 @@ const Alpha = (function () {
    * se pasa a los círculos una sola vez. Solo si el círculo está vacío/en 0 o su dato es más viejo.
    */
   function syncManualToCircles(ses) {
+    if (ses && ses.general && !ses.parent) return genDepts(ses).reduce((n, d) => n + ((ses.doneDepts || {})[d] ? 0 : syncManualToCircles(subOf(ses, d))), 0);
     if (!ses || ses.applied || up(ses.status) === 'CERRADO' || !hasModulePermission('checklist') || isSup()) return 0;
     let n = 0;
     ses.items.forEach(it => {
@@ -1546,7 +1768,186 @@ const Alpha = (function () {
     });
     return n;
   }
+
+  /* ============ ALPHA 1.4 · UN SOLO INVENTARIO FÍSICO PARA TODA LA TIENDA (se autoriza por departamento) ============ */
+  const GEN = 'TODA LA TIENDA';
+  function openGeneral() {
+    return (db.physicalInventories || []).filter(s => s.general && up(s.status) !== 'CERRADO').sort((a, b) => b.id - a.id)[0] || null;
+  }
+  function itemDept(it, ses) {
+    if (ses && !ses.general) return up(ses.dept);
+    if (it.dept) return up(it.dept);
+    const p = db.products.find(x => up(x.sku) === up(it.sku));
+    return p ? up(p.dept) : '';
+  }
+  function genDepts(ses) {
+    const set = new Set(ses.items.map(it => itemDept(it)).filter(Boolean));
+    return [...set].sort(cmpAlpha);
+  }
+  /** Vista de un departamento del inventario general: mismos artículos (los cambios llegan al general). */
+  function subOf(g, d) {
+    return { id: g.id, date: g.date, dept: up(d), lot: '', status: g.status, applied: !!(g.doneDepts || {})[up(d)], general: true, parent: g,
+      createdBy: g.createdBy, correctionRequests: g.correctionRequests || [], items: g.items.filter(it => itemDept(it) === up(d)) };
+  }
+  function createGeneral() {
+    if (!hasModulePermission('inventory') || isSup()) { toast('NO TIENES PERMISO DE INVENTARIOS.'); return null; }
+    const g0 = openGeneral();
+    if (g0) return g0;
+    const scope = getFilteredProducts({ dept: '', lot: '' }).filter(p => p.active !== false);
+    if (!scope.length) { toast('NO HAY ARTÍCULOS ACTIVOS.'); return null; }
+    const g = { id: Date.now(), date: C.ymd(new Date()), dept: GEN, lot: '', general: true, doneDepts: {}, status: 'ACTIVO', createdBy: up(db.user), createdAt: new Date().toISOString(), applied: false, correctionRequests: [],
+      cycle: cyc().current,
+      items: scope.map((p, idx) => ({ posKey: `${p.sku}-${idx + 1}`, sku: p.sku, name: p.name, dept: up(p.dept), lot: p.lot, sysFloor: Number(p.floor || 0), sysWarehouse: Number(p.warehouse || 0),
+        sysTotal: Number(p.floor || 0) + Number(p.warehouse || 0), countedFloor: Number(p.floor || 0), countedWarehouse: Number(p.warehouse || 0), lockedBy: '', updatedBy: '', updatedAt: '' })) };
+    db.physicalInventories.push(g);
+    db.moves.push({ id: Date.now() + 1, type: 'INVENTARIO GENERAL ABIERTO', detail: `${g.date} · ${scope.length} ARTÍCULOS`, at: new Date().toISOString(), user: up(db.user) });
+    return g;
+  }
+  function openGeneralFor(dept) {
+    const had = !!openGeneral();
+    const g = createGeneral();
+    if (!g) return;
+    selectedPhysInvId = g.id;
+    if (dept) { st.genDept = up(dept); st.genLot = ''; }
+    save(); render();
+    toast(had ? 'INVENTARIO GENERAL ' + g.date + (dept ? ' · ' + up(dept) : '') : 'INVENTARIO GENERAL ABIERTO PARA TODA LA TIENDA.');
+  }
+  /** Avance por departamento: artículos contados (círculos o lista) y muebles contados. */
+  function genProgress(g) {
+    const info = sessionCounted(g);
+    return genDepts(g).map(d => {
+      const items = g.items.filter(it => itemDept(it) === d);
+      const done = (g.doneDepts || {})[d];
+      const r = info.byDept[d];
+      const counted = done ? items.length : items.filter(it => info.bySku[up(it.sku)] || it.whSrc === 'manual').length;
+      const ms = allMuebles().filter(m => m.dept === d).length;
+      return { d, total: items.length, counted, muebles: done ? ms : (r ? r.muebles : 0), allMuebles: ms, open: r ? r.open : 0, done };
+    });
+  }
+  function genSet(k, v) {
+    if (k === 'dept') { st.genDept = up(v); st.genLot = ''; }
+    else st.genLot = up(v);
+    render();
+  }
+  function generalDetail(g, _detail, detailCore) {
+    const prog = genProgress(g);
+    const depts = prog.map(x => x.d);
+    if (!st.genDept || !depts.includes(st.genDept)) st.genDept = (prog.find(x => !x.done) || prog[0] || {}).d || '';
+    const D = st.genDept;
+    const lots = [...new Set(g.items.filter(it => itemDept(it) === D).map(it => up(it.lot)))].sort(natural);
+    if (st.genLot && !lots.includes(st.genLot)) st.genLot = '';
+    const done = (g.doneDepts || {})[D];
+    const closed = up(g.status) === 'CERRADO';
+    const sub = subOf(g, D);
+    const view = Object.assign({}, sub, {
+      dept: GEN + ' › ' + D + (st.genLot ? ' › ' + st.genLot : ''),
+      status: closed ? 'CERRADO' : (done ? 'CERRADO' : g.status), applied: !!done,
+      items: sub.items.filter(it => !st.genLot || up(it.lot) === st.genLot)
+    });
+    view.dept = D;
+    let html = detailCore(g, _detail, view);
+    html = html.replace(`DETALLE INVENTARIO FÍSICO · ${esc(g.date)} (${esc(D)})`, `INVENTARIO GENERAL · ${esc(g.date)} · ${esc(D)}${st.genLot ? ' › ' + esc(st.genLot) : ''}`);
+    html = html.replace(/DIFERENCIAS APLICADAS: <strong>(SÍ|NO)<\/strong>/, `DEPARTAMENTO: <strong>${done ? '✔ AUTORIZADO POR ' + esc(done.by) : 'ABIERTO'}</strong>`);
+    // botones: autorizar SOLO este departamento
+    html = html.replace(`<button type="button" class="btn secondary small" onclick="authorizeAndApplyPhysDiffs(${g.id})">AUTORIZAR Y APLICAR DIFERENCIAS</button>`, '');
+    const authBtn = !closed && !done && isAdm() ? `<button type="button" class="btn small" onclick="Alpha.authorizeDept(${g.id},'${esc(D)}')">AUTORIZAR Y APLICAR (${esc(D)})</button>` : '';
+    const closeBtn = !closed ? `<button type="button" class="btn danger small" onclick="closePhysicalInventory(${g.id})">CERRAR INVENTARIO</button>` : '';
+    if (done && !closed) html = html.replace(/<div class="actions">[\s\S]*?<\/div>\s*<\/div>/, `<div class="actions">${closeBtn}</div></div>`);
+    else html = html.replace(`<button type="button" class="btn danger small" onclick="closePhysicalInventory(${g.id})">CERRAR INVENTARIO</button>`, authBtn + closeBtn);
+    if (done) html = html.replace(/<div class="notice" style="margin-top:12px">INVENTARIO CERRADO:[^<]*<\/div>/, `<div class="notice alpha-ok" style="margin-top:12px">✔ ${esc(D)} YA SE AUTORIZÓ Y SE APLICÓ (${esc(done.by)} · ${esc(String(done.at || '').replace('T', ' ').slice(0, 16))}). LOS DEMÁS DEPARTAMENTOS SIGUEN ABIERTOS.</div>`);
+    const nDone = prog.filter(x => x.done).length;
+    const bar = `<div class="alpha-gen-head">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:8px"><div><strong>INVENTARIO GENERAL · ${esc(g.date)}</strong> · ${prog.length} DEPARTAMENTOS · <strong>${nDone}</strong> AUTORIZADO(S)</div>
+        <div class="muted">UN SOLO CONTEO, DOS VISTAS: CHECKLIST ⇄ INVENTARIO</div></div>
+      <div class="alpha-gen-grid">${prog.map(x => {
+        const pct = x.total ? Math.round(x.counted * 100 / x.total) : 0;
+        return `<button type="button" class="alpha-gen-dept${x.d === D ? ' on' : ''}${x.done ? ' done' : ''}" onclick="Alpha.genSet('dept','${esc(x.d)}')">
+          <span class="nm">${x.done ? '✔ ' : ''}${esc(x.d)}</span>
+          <span class="alpha-bar"><i style="width:${pct}%"></i></span>
+          <span class="sm">${x.done ? 'AUTORIZADO' : `${x.counted}/${x.total} ART. · ${x.muebles}/${x.allMuebles} MUEBLES${x.open ? ' · ' + x.open + ' ABIERTO(S)' : ''}`}</span></button>`;
+      }).join('')}</div>
+      <div class="filterbar" style="margin-top:10px">
+        <div class="field" style="margin:0"><label>1. DEPARTAMENTO</label><select id="genDept" onchange="Alpha.genSet('dept',this.value)">${depts.map(d => `<option value="${esc(d)}" ${d === D ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0"><label>2. LOTE</label><select id="genLot" onchange="Alpha.genSet('lot',this.value)"><option value="">TODOS LOS LOTES</option>${lots.map(l => `<option value="${esc(l)}" ${l === st.genLot ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0"><label>3. BUSCAR ARTÍCULO / SKU</label><input type="text" value="${esc(invFilters.search)}" placeholder="NOMBRE O CÓDIGO SKU..." oninput="setInvFilter('search',this.value)"></div>
+      </div></div>`;
+    return html.replace('<div class="card section">', '<div class="card section alpha-general">' + bar);
+  }
+  /** Autoriza y aplica las diferencias de UN departamento; los demás siguen abiertos. */
+  async function authorizeDept(invId, D) {
+    if (!isAdmin()) return toast('SE REQUIERE ROL ADMINISTRADOR PARA AUTORIZAR Y APLICAR DIFERENCIAS.');
+    let g = db.physicalInventories.find(x => x.id === invId);
+    D = up(D || '');
+    if (!g || !g.general || up(g.status) === 'CERRADO' || !D) return;
+    if ((g.doneDepts || {})[D]) return toast(D + ' YA ESTÁ AUTORIZADO.');
+    const sub = subOf(g, D);
+    syncManualToCircles(sub);
+    const info = sessionCounted0(sub);
+    const nCounted = Object.keys(info.bySku).length + sub.items.filter(it => it.whSrc === 'manual').length;
+    if (!confirm(`¿AUTORIZAR Y APLICAR LAS DIFERENCIAS DE ${D}?\n\nARTÍCULOS CONTADOS: ${nCounted} DE ${sub.items.length}${info.open ? `\n⚠ HAY ${info.open} MUEBLE(S) CON CONTEO SIN FINALIZAR (SE TOMA LO QUE LLEVAN).` : ''}\nLO QUE NADIE CONTÓ NO SE TOCA. LOS DEMÁS DEPARTAMENTOS SIGUEN ABIERTOS.`)) return;
+    const lim = cfg().motiveLimit, list = [], vals = {};
+    sub.items.forEach(it => {
+      const p = db.products.find(x => x.sku === it.sku);
+      if (!p) return;
+      const x = info.bySku[up(it.sku)];
+      const f = x ? x.floor : Number(p.floor || 0);
+      const w = it.whSrc === 'manual' ? Number(it.countedWarehouse || 0) : Number(p.warehouse || 0);
+      vals[it.posKey] = [f, w];
+      if (Math.abs(f - p.floor) > lim) list.push({ sku: p.sku, name: p.name, where: 'PISO · INV. GENERAL', before: p.floor, after: f });
+      if (Math.abs(w - p.warehouse) > lim) list.push({ sku: p.sku, name: p.name, where: 'BODEGA · INV. GENERAL', before: p.warehouse, after: w });
+    });
+    let answers = null;
+    if (list.length) { answers = await askMotives(list, 'INVENTARIO GENERAL · ' + D); if (!answers) return; }
+    g = db.physicalInventories.find(x => x.id === invId) || g;     // la sincronización pudo cambiar el objeto
+    if ((g.doneDepts || {})[D]) return toast(D + ' YA ESTÁ AUTORIZADO.');
+    if (answers) pushMotiveMoves(list, answers, 'AJUSTE INVENTARIO FÍSICO');
+    let changed = 0;
+    g.items.forEach(it => {
+      const v = vals[it.posKey];
+      if (!v) return;
+      it.countedFloor = v[0]; it.countedWarehouse = v[1];
+      const p = db.products.find(x => x.sku === it.sku);
+      if (p && (p.floor !== v[0] || p.warehouse !== v[1])) { p.floor = v[0]; p.warehouse = v[1]; changed++; }
+    });
+    g.doneDepts = Object.assign({}, g.doneDepts, { [D]: { by: up(db.user), at: new Date().toISOString() } });
+    if (genDepts(g).every(d => g.doneDepts[d])) { g.applied = true; g.authorizedBy = up(db.user); g.authorizedAt = new Date().toISOString(); }
+    db.moves.push({ id: Date.now(), type: 'AJUSTE INVENTARIO FÍSICO', detail: `INV. GENERAL ${g.date} · ${D} · ${changed} ARTÍCULO(S) CAMBIARON`, at: new Date().toISOString(), user: up(db.user) });
+    const canon = canonFor(sub.items.map(x => x.sku));
+    info.counts.forEach(cid => {
+      const c = db.counts.find(x => x.id === cid);
+      if (!c) return;
+      const skus = new Set(c.appliedSkus || []);
+      Object.values(c.entries || {}).forEach(e => { if (info.bySku[canon(e.sku)]) { skus.add(up(e.sku)); skus.add(canon(e.sku)); } });
+      countSkus(c).forEach(sk => { if (info.bySku[canon(sk)]) { skus.add(sk); skus.add(canon(sk)); } });
+      c.appliedSkus = [...skus]; c.appliedIn = (c.appliedIn || []).concat(g.id);
+    });
+    const next = genDepts(g).find(d => !g.doneDepts[d]);
+    if (next) st.genDept = next;
+    save(); render();
+    toast(`✔ ${D} AUTORIZADO Y APLICADO (${changed} ARTÍCULO(S) CAMBIARON).${next ? ' SIGUE: ' + next : ' TODOS LOS DEPARTAMENTOS QUEDARON AUTORIZADOS.'}`);
+  }
+  function genPendingDepts(g) { return g ? genDepts(g).filter(d => !(g.doneDepts || {})[d]) : []; }
+  /** Tarjeta de arriba en Inventarios: abrir o continuar el inventario general. */
+  function generalCard() {
+    const g = openGeneral();
+    const can = hasModulePermission('inventory') && !isSup();
+    if (g) {
+      const pend = genPendingDepts(g);
+      return `<div class="card alpha-card alpha-general-card"><h3>INVENTARIO GENERAL EN CURSO · ${esc(g.date)}</h3>
+        <div class="muted">UNO SOLO PARA TODA LA TIENDA. ${genDepts(g).length - pend.length} DE ${genDepts(g).length} DEPARTAMENTOS AUTORIZADOS. SE CIERRA AL DAR "✔ TERMINÉ EL CHECKLIST".</div>
+        <div class="actions"><button type="button" class="btn" onclick="openPhysicalInventory(${g.id})">ABRIR INVENTARIO GENERAL</button></div></div>`;
+    }
+    return `<div class="card alpha-card alpha-general-card"><h3>INVENTARIO GENERAL (TODA LA TIENDA)</h3>
+      <div class="muted">UN SOLO INVENTARIO PARA TODOS LOS DEPARTAMENTOS. ADENTRO ESCOGES DEPARTAMENTO › LOTE, VES EL AVANCE DE CADA UNO Y LO AUTORIZAS POR DEPARTAMENTO. SE LLENA SOLO CON LO QUE SE CUENTA EN EL CHECKLIST Y AL REVÉS.</div>
+      ${can ? `<div class="actions"><button type="button" class="btn" onclick="Alpha.openGeneralFor('')">INICIAR INVENTARIO GENERAL</button></div>` : ''}</div>`;
+  }
+
   function openSessionFor(dept) {
+    if (!hasModulePermission('inventory') || isSup()) return toast('NO TIENES PERMISO DE INVENTARIOS.');
+    return openGeneralFor(dept);   // [ALPHA 1.4] un solo inventario para toda la tienda
+  }
+  /** Inventario de un solo departamento (como antes de 1.4). Ya no tiene botón; se conserva para los que ya estaban abiertos. */
+  function legacyOpen(dept) {
     if (!hasModulePermission('inventory') || isSup()) return toast('NO TIENES PERMISO DE INVENTARIOS.');
     const scope = getFilteredProducts({ dept: up(dept), lot: '' });
     if (!scope.length) return toast('NO HAY ARTÍCULOS ACTIVOS EN ESE DEPARTAMENTO.');
@@ -1580,10 +1981,10 @@ const Alpha = (function () {
   function afterRender() {
     document.body.classList.toggle('alpha-readonly', isSup());
     if (!db.loggedOut && Sync.hasSession() && !Sync.needsFirstSync()) {
-      if (page === 'checklist' && !document.querySelector('.alpha-today')) {
+      if (page === 'checklist' && !document.querySelector('#view .alpha-today')) {
         const head = document.querySelector('#view .pagehead');
         if (head) head.insertAdjacentElement('afterend', countTodayStrip());
-        if (head && isEval() && !document.querySelector('.alpha-progress')) head.insertAdjacentElement('afterend', progressStrip());   // [ALPHA 1.3] avance del checklist
+        if (head && isEval() && !document.querySelector('#view .alpha-progress')) head.insertAdjacentElement('afterend', progressStrip());   // [ALPHA 1.3] avance del checklist
       }
     }
     if (page === 'admin' && st.mplan) {
@@ -1765,7 +2166,15 @@ const Alpha = (function () {
     const dl = C.deadlineOf(now, c.surtidoDays);
     const faults = C.faultsOf(evs(), k.current);
     const ms = allMuebles(), pr = progress(), counted = pr.n;
-    if (!confirm(`¿TERMINASTE EL CHECKLIST?\n\nMUEBLES CONTADOS EN ESTE CHECKLIST: ${counted} DE ${ms.length}${counted < ms.length ? ' (FALTAN ' + (ms.length - counted) + ')' : ''}\nFALLAS MARCADAS: ${faults.length} ARTÍCULO(S)\nPOR SURTIR: ${pend.length} ARTÍCULO(S)\n\nTIENEN HASTA EL ${fmtLastDay(dl)} PARA BAJARLOS. A ESA HORA, LO QUE NO SE HAYA BAJADO SE MARCA "SIN SURTIR" A SU RESPONSABLE.\nLAS FALLAS NUEVAS QUE MARQUES DESPUÉS CUENTAN PARA EL SIGUIENTE CHECKLIST.`)) return;
+    const gen = openGeneral(), gPend = genPendingDepts(gen);
+    const genTxt = gen ? (gPend.length ? `\n\n⚠ INVENTARIO GENERAL: ${gPend.length} DEPARTAMENTO(S) SIN AUTORIZAR (${gPend.join(', ')}). SI SIGUES, SE CIERRA Y SUS DIFERENCIAS NO SE APLICAN.` : '\n\nINVENTARIO GENERAL: TODOS LOS DEPARTAMENTOS AUTORIZADOS. SE CIERRA.') + (isAdm() ? '' : '\n(EL ADMINISTRADOR LO CIERRA EN INVENTARIOS.)') : '';
+    if (!confirm(`¿TERMINASTE EL CHECKLIST?\n\nMUEBLES CONTADOS EN ESTE CHECKLIST: ${counted} DE ${ms.length}${counted < ms.length ? ' (FALTAN ' + (ms.length - counted) + ')' : ''}\nFALLAS MARCADAS: ${faults.length} ARTÍCULO(S)\nPOR SURTIR: ${pend.length} ARTÍCULO(S)\n\nTIENEN HASTA EL ${fmtLastDay(dl)} PARA BAJARLOS. A ESA HORA, LO QUE NO SE HAYA BAJADO SE MARCA "SIN SURTIR" A SU RESPONSABLE.\nLAS FALLAS NUEVAS QUE MARQUES DESPUÉS CUENTAN PARA EL SIGUIENTE CHECKLIST.${genTxt}`)) return;
+    if (gen && isAdm()) {
+      gen.status = 'CERRADO'; gen.closedAt = new Date().toISOString(); gen.closedBy = up(db.user); gen.pendingAtClose = gPend;
+      gen.items.forEach(it => { it.lockedBy = ''; });
+      db.moves.push({ id: Date.now() + 2, type: 'INVENTARIO GENERAL CERRADO', detail: `${gen.date} · AL TERMINAR EL CHECKLIST${gPend.length ? ' · SIN AUTORIZAR: ' + gPend.join(', ') : ''}`, at: new Date().toISOString(), user: up(db.user) });
+      save();
+    }
     evs()['CL|' + k.current] = { kind: 'checklist', cycle: k.current, start: k.currentStart ? new Date(k.currentStart).toISOString() : '', end: new Date(now).toISOString(),
       deadline: dl, surtidoDays: c.surtidoDays, by: up(db.user), counted, muebles: ms.length, faults: faults.length, pending: pend };
     saveEv(); render();
@@ -1908,6 +2317,66 @@ const Alpha = (function () {
         <button type="button" class="btn small secondary" onclick="Alpha.openFicha('${esc(m.id)}')">FICHA</button></div>`).join('') || '<div class="empty">NO HAY MUEBLES CON ESE FILTRO.</div>'}</div>
       <div class="footnote">AL ELEGIR UN RESPONSABLE SE GUARDA AL MOMENTO Y LA LISTA SE QUEDA DONDE ESTÁS.</div></div>`;
   }
+
+
+  /* ------------------ ALPHA 1.4 · buscadores sin recargar la pantalla ------------------ */
+  let softTimer = null;
+  /** Programa un redibujo "suave": solo cambia lo que está alrededor del buscador; el buscador no se toca. */
+  function softRefresh(ms) {
+    clearTimeout(softTimer);
+    softTimer = setTimeout(doSoft, ms == null ? 280 : ms);
+  }
+  /** Pone el contenido nuevo alrededor del buscador sin quitar el buscador (así no se cierra el teclado). */
+  function mergeKeep(live, fresh, keep, twin) {
+    const a = [...live.childNodes], b = [...fresh.childNodes];
+    const k = a.findIndex(n => n === keep || (n.contains && n.contains(keep)));
+    const j = b.findIndex(n => n === twin || (n.contains && n.contains(twin)));
+    if (k < 0 || j < 0) return false;
+    const mine = a[k], theirs = b[j];
+    if (mine !== keep && mine.nodeName !== theirs.nodeName) return false;
+    a.forEach((n, i) => { if (i !== k) n.remove(); });
+    b.slice(0, j).forEach(n => live.insertBefore(n, mine));
+    let ref = mine.nextSibling;
+    b.slice(j + 1).forEach(n => live.insertBefore(n, ref));
+    if (mine === keep) {
+      [...theirs.attributes].forEach(at => { if (at.name !== 'value' && keep.getAttribute(at.name) !== at.value) keep.setAttribute(at.name, at.value); });
+      return true;
+    }
+    [...theirs.attributes].forEach(at => { if (mine.getAttribute(at.name) !== at.value) mine.setAttribute(at.name, at.value); });
+    return mergeKeep(mine, theirs, keep, twin);
+  }
+  function doSoft() {
+    const live = document.getElementById('view');
+    const act = document.activeElement;
+    const key = act && live && live.contains(act) ? act.getAttribute('oninput') : null;
+    if (!key) { render(); return; }
+    const caret = [act.selectionStart, act.selectionEnd];
+    const tmp = document.createElement('div');
+    tmp.style.display = 'none';
+    live.id = 'viewLive';
+    live.parentNode.insertBefore(tmp, live);
+    tmp.id = 'view';
+    st.soft = true;
+    try { render(); } finally { st.soft = false; tmp.id = ''; live.id = 'view'; tmp.remove(); }
+    const twin = [...tmp.querySelectorAll('input,textarea')].find(e => e.getAttribute('oninput') === key);
+    if (twin && mergeKeep(live, tmp, act, twin)) { applyFolds(); applyReadOnly(); return; }
+    // Plan B: redibujo completo y regresar el cursor al buscador.
+    render();
+    const again = [...document.querySelectorAll('#view input,#view textarea')].find(e => e.getAttribute('oninput') === key);
+    if (again) { again.focus(); try { again.setSelectionRange(caret[0], caret[1]); } catch (e) { /* */ } }
+  }
+  function wrapSearchSetters() {
+    [['setWhFilter', () => whFilters], ['setResupplyFilter', () => resupplyFilters], ['setInvFilter', () => invFilters], ['setReportFilter', () => reportFilters], ['setCatalogFilter', () => catalogFilters]].forEach(([name, obj]) => {
+      const orig = window[name];
+      if (typeof orig !== 'function') return;
+      window[name] = function (key, val) {
+        if (key !== 'search') return orig.apply(this, arguments);
+        obj()[key] = up(val);
+        softRefresh();
+      };
+    });
+  }
+  function checklistSearchInput(v) { checklistSearch = up(v); softRefresh(); }
 
   /* --------------------------- sin brincos: conservar el lugar al redibujar --------------------------- */
   function scrollSnap() {
@@ -2243,7 +2712,7 @@ const Alpha = (function () {
         const b = document.createElement('button'); b.type = 'button'; b.dataset.page = 'evaluation'; b.innerHTML = '★ &nbsp; EVALUACIÓN';
         const adm = nav.querySelector('[data-page=admin]'); nav.insertBefore(b, adm || null);
       }
-      wrapAll(); render();
+      wrapAll(); wrapSearchSetters(); render();
     },
     openFicha, close, printQr, setOwner, countMueble, star, saveEval, openEvalList,
     openBring, toggleBring(v) { st.bring = !!v; render(); }, bringFilter(v) { st.bringFilter = v; render(); }, bring, printBring,
@@ -2255,6 +2724,8 @@ const Alpha = (function () {
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
     faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, auditCatalog, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
+    setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
+    softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
   };
 })();

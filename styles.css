@@ -309,3 +309,29 @@ h3.alpha-fold-head,.alpha-fold-head h3{margin-top:0}
 .alpha-fault-photo.big{max-height:70vh;margin:10px auto}
 .pill.black.alpha-fpill{background:#222;color:#fff}
 .alpha-list-fault .btn{margin-top:4px}
+
+/* ===== ALPHA 1.4 ===== */
+.alpha-qk-cam{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 4px}
+.alpha-seg{display:inline-flex;border:2px solid #111;border-radius:12px;overflow:hidden}
+.alpha-seg button{border:0;background:#fff;padding:10px 14px;font-weight:800;font-size:13px;cursor:pointer;color:#111}
+.alpha-seg button.on{background:#111;color:#fff}
+.alpha-cam{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.82);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:10px}
+.alpha-cam-box{background:#fff;border-radius:16px;width:min(560px,100%);padding:12px;display:flex;flex-direction:column;gap:10px}
+.alpha-cam-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.alpha-cam-seg{align-self:center}
+.alpha-cam-video{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
+.alpha-cam-video video{width:100%;height:100%;object-fit:cover;display:block}
+.alpha-cam-aim{position:absolute;left:10%;right:10%;top:38%;height:24%;border:3px solid #22c55e;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.25)}
+.alpha-cam-last{font-size:15px;font-weight:700;padding:10px;border-radius:10px;background:#f3f4f6;min-height:48px}
+.alpha-cam-last.ok{background:#dcfce7}.alpha-cam-last.bad{background:#fee2e2}.alpha-cam-last.ask{background:#fef9c3}
+.alpha-cam-qty{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.alpha-cam-qty input{width:110px;font-size:22px;font-weight:800;padding:8px;text-align:center}
+.alpha-cam-sum{font-size:12px;color:#555;text-align:center}
+.alpha-gen-head{border:2px solid #111;border-radius:14px;padding:12px;margin-bottom:12px;background:#fafafa}
+.alpha-gen-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:10px}
+.alpha-gen-dept{display:flex;flex-direction:column;gap:5px;text-align:left;border:1px solid #d1d5db;background:#fff;border-radius:10px;padding:8px;cursor:pointer;font:inherit}
+.alpha-gen-dept .nm{font-weight:800;font-size:13px}.alpha-gen-dept .sm{font-size:11px;color:#555}
+.alpha-gen-dept.on{border:2px solid #111;box-shadow:0 2px 0 #111}
+.alpha-gen-dept.done{background:#ecfdf5;border-color:#16a34a}.alpha-gen-dept.done .nm{color:#15803d}
+.alpha-bar{display:block;height:7px;border-radius:5px;background:#e5e7eb;overflow:hidden}.alpha-bar i{display:block;height:100%;background:#16a34a}
+.notice.alpha-ok{background:#ecfdf5;border-color:#16a34a}
