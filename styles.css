@@ -335,3 +335,32 @@ h3.alpha-fold-head,.alpha-fold-head h3{margin-top:0}
 .alpha-gen-dept.done{background:#ecfdf5;border-color:#16a34a}.alpha-gen-dept.done .nm{color:#15803d}
 .alpha-bar{display:block;height:7px;border-radius:5px;background:#e5e7eb;overflow:hidden}.alpha-bar i{display:block;height:100%;background:#16a34a}
 .notice.alpha-ok{background:#ecfdf5;border-color:#16a34a}
+
+/* ===== ALPHA 1.4.1 ===== */
+.alpha-count{color:#c8102e;font-weight:800}
+.alpha-attn-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.alpha-attn-bar label{font-weight:800;font-size:12px}
+.alpha-attn-bar select{padding:8px;border-radius:9px;border:1px solid #d7c7c9;font-weight:700}
+.alpha-attn-bar .muted{font-size:11px}
+.tablewrap.alpha-attn,.alpha-orders-wrap .tablewrap{max-height:430px;overflow:auto}
+.tablewrap.alpha-attn thead th,.alpha-orders-wrap thead th{position:sticky;top:0;background:#fff;z-index:1}
+.alpha-attn-g0{background:#fff5f5}
+.alpha-noti-dash{margin-top:12px}
+.alpha-noti-ok{font-size:12px;font-weight:800;color:#15803d}
+.alpha-tut video{width:100%;border-radius:12px;background:#000;max-height:70vh}
+.login-actions .alpha-tut-btn{background:#fff;border:2px solid #c8102e;color:#c8102e}
+#alphaPrint .alpha-lbl-page{display:grid;grid-template-columns:repeat(3,66mm);grid-auto-rows:32.4mm;gap:0;page-break-after:always;font-family:Arial,sans-serif}
+#alphaPrint .alpha-lbl{box-sizing:border-box;border:1px dashed #bbb;padding:2mm;display:flex;gap:2mm;align-items:center;overflow:hidden}
+#alphaPrint .alpha-lbl svg{width:26mm;height:26mm;flex:0 0 26mm}
+#alphaPrint .alpha-lbl .t{display:flex;flex-direction:column;gap:.6mm;min-width:0}
+#alphaPrint .alpha-lbl b{font-size:7.6pt;line-height:1.15;max-height:3.5em;overflow:hidden}
+#alphaPrint .alpha-lbl .sku{font:700 10pt monospace}
+#alphaPrint .alpha-lbl small{font-size:6.4pt;color:#333}
+#alphaPrint .alpha-lbl small.br{color:#c8102e;font-weight:700}
+@media print{ @page{size:letter;margin:9mm 8mm} }
+/* [ALPHA 1.4.1] círculos del checklist: más transparentes (se ve la foto del mueble) y un poco más grandes */
+.layout-auto-pin{background:rgba(200,16,46,.55);border:2px solid rgba(255,255,255,.9);min-width:40px;height:40px;font-size:14px;
+  box-shadow:0 1px 4px #0004;text-shadow:0 1px 2px #0009;-webkit-backdrop-filter:blur(1.5px);backdrop-filter:blur(1.5px)}
+.layout-auto-pin small{font-size:11px;opacity:1}
+.layout-auto-pin:active{background:rgba(200,16,46,.8)}
+.layout-auto-pin.selected{background:rgba(181,18,27,.75)}

@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.4 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.4.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -366,7 +366,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.4';
+  const LABEL = 'ALPHA 1.4.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -406,7 +406,7 @@ const Alpha = (function () {
   function scopeMuebles() { const mine = mineIds(); const all = allMuebles(); return mine.length && !isAdm() && !isSup() ? all.filter(m => mine.includes(m.id)) : all; }
 
   /* ---------------------------------- solo consulta (SUPERVISOR) ---------------------------------- */
-  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose|faultFromList|genSet|mvSet|checklistSearchInput|softRefresh)|showCounts|closeSideMenu|logoutSession|syncNow/;
+  const RO_ALLOW = /setWhFilter|setReportFilter|setReportTab|setInvFilter|setResupplyFilter|export|download|selectDept|selectLot|selectLayout|go\(|checklistSearch|loadKardex|openPhysicalInventory|drawCount|toggleCameraScanner|stopCameraScanner|applyQuickScan|scanQuery|Alpha\.(open|close|print|bell|set|nomove|loadHistory|bringFilter|toggleBring|refresh|saveFault|faultBack|finishChecklist|evSet|nextMueble|showPhoto|photoClose|faultFromList|genSet|mvSet|checklistSearchInput|softRefresh|setAttn|notiEnable|lbl|tut)|showCounts|closeSideMenu|logoutSession|syncNow/;
   function applyReadOnly() {
     if (!isSup() || db.loggedOut || document.body.classList.contains('login-mode')) return;
     document.querySelectorAll('#view button, #view input, #view select, #view textarea, #alphaModal button, #alphaModal input, #alphaModal select, #alphaModal textarea').forEach(el => {
@@ -433,6 +433,8 @@ const Alpha = (function () {
       const mine = ss.still.filter(x => isEval() || (u && x.owner === u.id));
       if (mine.length) items.push({ n: 1, text: `${mine.length} ARTÍCULO(S) POR SURTIR A MÁS TARDAR EL ${fmtLastDay(ss.rec.deadline)} O CUENTAN COMO "SIN SURTIR"`, act: "go('evaluation')" });
     }
+    const po = pendingOrders().length;   // [ALPHA 1.4.1]
+    if (po) items.push({ n: po, text: `${po} RESURTIDO(S) PENDIENTE(S) POR SURTIR`, act: "go('resupply')" });
     return items;
   }
   function renderBell() {
@@ -450,6 +452,7 @@ const Alpha = (function () {
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3a1.5 1.5 0 0 0-3 0v1.16A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg>
       ${total ? `<span class="alpha-bell-n">${total > 99 ? '99+' : total}</span>` : ''}</button>
       ${st.bellOpen ? `<div class="alpha-bell-panel"><strong>AVISOS</strong>${items.length ? items.map(i => `<button type="button" class="alpha-bell-item" onclick="Alpha.bellToggle(false);${i.act}">${esc(i.text)}</button>`).join('') : '<div class="muted" style="padding:8px 0">SIN AVISOS. TODO AL DÍA.</div>'}
+        <div style="margin-top:8px">${notiBlock()}</div>
         <div class="footnote">LOS AVISOS SE ACTUALIZAN AL MOMENTO MIENTRAS LA APP ESTÁ ABIERTA. SE CIERRAN SOLOS CUANDO EL ARTÍCULO VUELVE A VERDE.</div></div>` : ''}`;
   }
   function bellToggle(v) { st.bellOpen = v === undefined ? !st.bellOpen : !!v; renderBell(); }
@@ -853,6 +856,184 @@ const Alpha = (function () {
       <div class="notice alpha-warn">AL CONFIRMAR, LA BODEGA SE REEMPLAZA COMPLETA CON ESTE CONTEO. EL PISO NO SE TOCA. CADA CAMBIO QUEDA EN EL KARDEX COMO "CONTEO GENERAL".</div>
       <div class="actions"><button type="button" class="btn danger" onclick="Alpha.countAction('confirm')">CONFIRMAR Y REEMPLAZAR BODEGA</button><button type="button" class="btn secondary" onclick="Alpha.close()">REVISAR DESPUÉS</button></div>`);
   }
+
+
+  /* ================= ALPHA 1.4.1 · DASHBOARD POR PRIORIDAD, RESURTIDOS, AVISOS, ETIQUETAS QR, TUTORIALES ================= */
+  const ATTN_KEY = 'suc301.alpha.attn';
+  function attnFilter() { try { return localStorage.getItem(ATTN_KEY) || 'con'; } catch (e) { return st.attn || 'con'; } }
+  function setAttn(v) { st.attn = v; try { localStorage.setItem(ATTN_KEY, v); } catch (e) { /* */ } render(); }
+  function pendingOrders() {
+    return (db.orders || []).filter(o => up(o.status) !== 'COMPLETADO' && Number(o.qty) - Number(o.delivered || 0) > 0);
+  }
+  /** Lista ordenada: 1) pedido en RESURTIDOS, 2) ROJO (hay en bodega), 3) NEGRO (no hay). Dentro: el que más le falta. */
+  function attentionRows() {
+    const ord = {};
+    pendingOrders().forEach(o => { const k = up(o.sku); const x = ord[k] || (ord[k] = { qty: 0, since: o.created || '' }); x.qty += Number(o.qty) - Number(o.delivered || 0); if (o.created && o.created < x.since) x.since = o.created; });
+    const rows = [];
+    (db.products || []).forEach(p => {
+      if (p.active === false) return;
+      const o = ord[up(p.sku)];
+      const low = p.floor < minOf(p);
+      if (!o && !low) return;
+      const wh = Number(p.warehouse || 0), fl = Number(p.floor || 0);
+      const g = o ? 0 : (wh > 0 ? 1 : 2);
+      rows.push({ p, g, o, gap: minOf(p) - fl, has: wh + fl > 0 });
+    });
+    rows.sort((a, b) => a.g - b.g || (a.g === 0 ? (b.p.warehouse > 0) - (a.p.warehouse > 0) || String(a.o.since).localeCompare(String(b.o.since)) : 0) || b.gap - a.gap || cmpAlpha(a.p.name, b.p.name));
+    return rows;
+  }
+  function attnCount() {
+    const f = attnFilter(), rows = attentionRows().filter(r => f === 'todos' || (f === 'con' ? r.has : !r.has));
+    return ` <span class="alpha-count">(${rows.length})</span>`;
+  }
+  function attentionTable2() {
+    const all = attentionRows(), f = attnFilter();
+    const con = all.filter(r => r.has).length, sin = all.length - con;
+    const rows = all.filter(r => f === 'todos' || (f === 'con' ? r.has : !r.has));
+    const bar = `<div class="alpha-attn-bar"><label>MOSTRAR</label><select id="attnFilter" onchange="Alpha.setAttn(this.value)">
+        <option value="con" ${f === 'con' ? 'selected' : ''}>CON EXISTENCIA (${con})</option>
+        <option value="sin" ${f === 'sin' ? 'selected' : ''}>SIN EXISTENCIA (${sin})</option>
+        <option value="todos" ${f === 'todos' ? 'selected' : ''}>TODOS (${all.length})</option></select>
+        <span class="muted">PRIMERO LO PEDIDO EN RESURTIDOS, LUEGO LO QUE HAY EN BODEGA, AL FINAL LO QUE NO HAY.</span></div>`;
+    if (!rows.length) return bar + `<div class="empty">${f === 'sin' ? 'NO HAY ARTÍCULOS EN 0 Y 0.' : 'NO HAY FALTANTES REGISTRADOS.'}</div>`;
+    return bar + `<div class="tablewrap alpha-attn"><table><thead><tr><th>PRIORIDAD</th><th>SKU</th><th>PRODUCTO</th><th>PISO</th><th>MÍN.</th><th>BODEGA</th><th>ESTADO</th></tr></thead><tbody>${rows.map(r => {
+      const p = r.p, s = status(p);
+      let pr;
+      if (r.g === 0) {
+        const take = Math.min(r.o.qty, Number(p.warehouse || 0));
+        pr = take >= r.o.qty ? `<span class="pill red">RESURTIDO · SACAR ${r.o.qty} PZ</span>` : take > 0 ? `<span class="pill red">RESURTIDO · SACAR ${take} DE ${r.o.qty} PZ</span>` : `<span class="pill black">RESURTIDO · ${r.o.qty} PZ SIN BODEGA</span>`;
+      } else pr = r.g === 1 ? `<span class="pill yellow">BAJAR DE BODEGA</span>` : `<span class="pill black">PEDIR / SIN EXISTENCIA</span>`;
+      return `<tr class="alpha-attn-g${r.g}"><td>${pr}</td><td>${esc(p.sku)}</td><td>${esc(p.name)}</td><td>${p.floor}</td><td>${minOf(p)}</td><td>${p.warehouse}</td><td><span class="pill ${s[1]}">${s[0]}</span></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+  }
+  /** Tarjeta del Dashboard: órdenes pendientes. Arriba las que se pueden surtir ya y las más viejas. */
+  function ordersCard() {
+    const list = pendingOrders().map(o => { const p = db.products.find(x => x.sku === up(o.sku)); return { o, can: p && p.warehouse > 0 ? 1 : 0 }; })
+      .sort((a, b) => b.can - a.can || String(a.o.created || '').localeCompare(String(b.o.created || ''))).map(x => x.o);
+    return `<div class="card section alpha-orders-card"><h3>RESURTIDOS PENDIENTES <span class="alpha-count">(${list.length})</span></h3>
+      ${list.length ? `<div class="alpha-orders-wrap">${ordersTable(list)}</div>` : '<div class="empty">NO HAY RESURTIDOS PENDIENTES.</div>'}
+      <div class="actions"><button type="button" class="btn secondary small" onclick="go('resupply')">VER TODOS EN RESURTIDOS</button></div></div>`;
+  }
+
+  /* --------- avisos al celular --------- */
+  const NOTI_KEY = () => 'suc301.alpha.noti.' + up(db.user || '');
+  function notiEvents() {
+    const user = up(db.user || ''), u = me(), ev = [];
+    pendingOrders().forEach(o => { if (up(o.user || '') !== user) ev.push({ id: 'O' + o.id, t: 'RESURTIDO PEDIDO', b: `${Number(o.qty) - Number(o.delivered || 0)} PZ · ${up(o.name || o.sku)} (${up(o.user || '')})`, go: 'resupply' }); });
+    Object.entries(db.evaluations || {}).forEach(([k, f]) => {
+      if (!k.startsWith('F|') || !f || !(f.faults || []).length || up(f.by || '') === user) return;
+      if (!(isEval() || (u && f.owner === u.id))) return;
+      ev.push({ id: 'F' + k + '|' + f.at, t: 'FALLA MARCADA', b: `${f.mueble} · POS. ${f.pos}: ${(f.faults || []).join(', ')}`, go: 'evaluation' });
+    });
+    if (isEval()) (db.counts || []).forEach(c => { if (up(c.status) === 'COMPLETADO' && up(c.owner || '') !== user) ev.push({ id: 'C' + c.id, t: 'CONTEO TERMINADO', b: `${up(c.layoutName || '')} · ${up(c.dept || '')} (${up(c.owner || '')})`, go: 'inventory' }); });
+    return ev;
+  }
+  function notiScan() {
+    if (db.loggedOut || typeof Sync === 'undefined' || !Sync.hasSession() || Sync.needsFirstSync() || !db.user) return;
+    const ev = notiEvents();
+    let seen;
+    try { seen = JSON.parse(localStorage.getItem(NOTI_KEY()) || 'null'); } catch (e) { seen = st.notiSeen || null; }
+    const ids = ev.map(e => e.id);
+    if (!seen) { st.notiSeen = ids; try { localStorage.setItem(NOTI_KEY(), JSON.stringify(ids)); } catch (e) { /* */ } return; }   // primera vez: no avisar de lo viejo
+    const set = new Set(seen);
+    const fresh = ev.filter(e => !set.has(e.id));
+    if (!fresh.length) return;
+    const keep = seen.concat(fresh.map(e => e.id)).slice(-3000);
+    st.notiSeen = keep;
+    try { localStorage.setItem(NOTI_KEY(), JSON.stringify(keep)); } catch (e) { /* */ }
+    st.notiLog = fresh.concat(st.notiLog || []).slice(0, 20);
+    const title = fresh.length === 1 ? fresh[0].t : `${fresh.length} AVISOS NUEVOS`;
+    const body = fresh.slice(0, 4).map(e => (fresh.length > 1 ? e.t + ': ' : '') + e.b).join('\n');
+    toast(title + ' · ' + fresh[0].b);
+    showNoti(title, body, fresh[0].go);
+  }
+  function showNoti(title, body, goPage) {
+    try {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      const opts = { body, tag: 'suc301-' + Date.now(), icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { go: goPage }, vibrate: [120, 60, 120] };
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(() => new Notification(title, opts));
+      else new Notification(title, opts);
+    } catch (e) { /* */ }
+  }
+  function notiState() { return !('Notification' in window) ? 'no' : Notification.permission; }
+  async function notiEnable() {
+    if (notiState() === 'no') return toast('ESTE NAVEGADOR NO PERMITE NOTIFICACIONES.');
+    if (notiState() === 'denied') return toast('LAS NOTIFICACIONES ESTÁN BLOQUEADAS: CANDADO 🔒 JUNTO A LA DIRECCIÓN › PERMISOS › NOTIFICACIONES › PERMITIR.');
+    let r = 'default';
+    try { r = await Notification.requestPermission(); } catch (e) { /* */ }
+    if (r === 'granted') { showNoti('AVISOS ACTIVADOS', 'TE AVISO DE RESURTIDOS, FALLAS Y CONTEOS TERMINADOS.', 'dashboard'); toast('AVISOS ACTIVADOS EN ESTE CELULAR.'); }
+    renderBell(); if (page === 'dashboard') render();
+  }
+  function notiBlock() {
+    const s = notiState();
+    if (s === 'granted') return `<div class="alpha-noti-ok">🔔 AVISOS ACTIVADOS EN ESTE CELULAR</div>`;
+    if (s === 'no') return '';
+    return `<button type="button" class="btn small" onclick="Alpha.notiEnable()">🔔 ACTIVAR AVISOS EN ESTE CELULAR</button>${s === 'denied' ? '<div class="footnote">ESTÁN BLOQUEADOS: CANDADO 🔒 › PERMISOS › NOTIFICACIONES › PERMITIR.</div>' : ''}`;
+  }
+  try { if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { const d = e.data && e.data.alphaNoti; if (d && d.go && !db.loggedOut) go(d.go); }); } catch (e) { /* */ }
+
+  /* --------- etiquetas con QR (artículo) --------- */
+  function lblState() { return (st.lbl = st.lbl || { dept: '', lot: '', search: '', sel: {} }); }
+  function lblList() {
+    const L = lblState();
+    if (!L.dept && !L.search) return [];
+    // con buscador se busca en toda la tienda (uno por uno); sin buscador, el departamento › lote
+    return getFilteredProducts(L.search ? { search: L.search } : { dept: L.dept, lot: L.lot }).filter(p => p.active !== false).slice(0, 400);
+  }
+  function labelsCard() {
+    const L = lblState(), list = lblList(), n = Object.keys(L.sel).length;
+    const lots = L.dept ? getSortedLots(L.dept, false) : [];
+    return `<div class="card section alpha-labels"><h3>ETIQUETAS CON QR (ARTÍCULOS)</h3>
+      <div class="muted">ESCOGE DEPARTAMENTO › LOTE (O BUSCA UNO POR UNO), MARCA LOS ARTÍCULOS E IMPRIME EN HOJA CARTA: 24 POR HOJA (3 × 8). EL QR ES EL SKU: CON SCAN O CON LA CÁMARA DEL MODO RÁPIDO LA APP ENCUENTRA EL ARTÍCULO.</div>
+      <div class="filterbar" style="margin-top:10px">
+        <div class="field" style="margin:0"><label>1. DEPARTAMENTO</label><select id="lblDept" onchange="Alpha.lblSet('dept',this.value)"><option value="">— ESCOGE —</option>${getSortedDepts(false).map(d => `<option value="${esc(d)}" ${L.dept === up(d) ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0"><label>2. LOTE</label><select id="lblLot" onchange="Alpha.lblSet('lot',this.value)"><option value="">TODOS LOS LOTES</option>${lots.map(l => `<option value="${esc(l.name)}" ${L.lot === up(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0"><label>3. BUSCAR ARTÍCULO / SKU</label><input id="lblSearch" type="text" value="${esc(L.search)}" placeholder="NOMBRE O CÓDIGO..." oninput="Alpha.lblSearch(this.value)"></div>
+      </div>
+      <div class="actions"><button type="button" class="btn secondary small" onclick="Alpha.lblAll(true)">MARCAR LOS DE LA LISTA</button><button type="button" class="btn secondary small" onclick="Alpha.lblAll(false)">DESMARCAR TODOS</button>
+        <button type="button" class="btn" id="lblPrint" onclick="Alpha.lblPrint()" ${n ? '' : 'disabled'}>🖨 IMPRIMIR ${n} ETIQUETA(S)${n ? ' · ' + Math.ceil(n / 24) + ' HOJA(S)' : ''}</button></div>
+      ${list.length ? `<div class="tablewrap alpha-attn"><table><thead><tr><th></th><th>SKU</th><th>ARTÍCULO</th><th>LOTE</th></tr></thead><tbody>${list.map(p => `<tr><td><input type="checkbox" class="lbl-chk" data-sku="${esc(p.sku)}" ${L.sel[p.sku] ? 'checked' : ''} onchange="Alpha.lblPick('${esc(p.sku)}',this.checked)"></td><td>${esc(p.sku)}</td><td>${esc(p.name)}</td><td>${esc(p.lot)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="empty">${L.dept || L.search ? 'SIN ARTÍCULOS.' : 'ESCOGE UN DEPARTAMENTO O BUSCA UN ARTÍCULO.'}</div>`}</div>`;
+  }
+  function lblSet(k, v) { const L = lblState(); v = up(v); if (k === 'dept') { L.dept = v; L.lot = ''; } else L.lot = v; render(); }
+  function lblSearch(v) { lblState().search = up(v); softRefresh(); }
+  function lblPick(sku, on) { const L = lblState(); if (on) L.sel[sku] = 1; else delete L.sel[sku]; lblButton(); }
+  function lblAll(on) { const L = lblState(); if (on) lblList().forEach(p => { L.sel[p.sku] = 1; }); else L.sel = {}; render(); }
+  function lblButton() { const n = Object.keys(lblState().sel).length, b = document.getElementById('lblPrint'); if (b) { b.disabled = !n; b.textContent = `🖨 IMPRIMIR ${n} ETIQUETA(S)${n ? ' · ' + Math.ceil(n / 24) + ' HOJA(S)' : ''}`; } }
+  function labelsHtml(skus) {
+    const ps = skus.map(s => db.products.find(p => p.sku === s)).filter(Boolean);
+    const pages = [];
+    for (let i = 0; i < ps.length; i += 24) pages.push(ps.slice(i, i + 24));
+    return pages.map(pg => `<div class="alpha-lbl-page">${pg.map(p => `<div class="alpha-lbl">${qrSvg(p.sku, 96)}<div class="t"><b>${esc(p.name)}</b><span class="sku">${esc(p.sku)}</span><small>${esc(p.dept)} · ${esc(p.lot)}</small><small class="br">PARISINA · SUC. 301</small></div></div>`).join('')}</div>`).join('');
+  }
+  function lblPrint() {
+    const skus = Object.keys(lblState().sel);
+    if (!skus.length) return toast('MARCA AL MENOS UN ARTÍCULO.');
+    printHtml(labelsHtml(skus));
+  }
+
+  /* --------- tutoriales en el login --------- */
+  const TUTORIALES = [
+    { file: 'tutoriales/tutorial-general.mp4', title: 'TUTORIAL GENERAL', sub: 'CHECKLIST, SEMÁFORO, BODEGA Y RESURTIDOS' },
+    { file: 'tutoriales/tutorial-bodega.mp4', title: 'TUTORIAL DE BODEGA', sub: 'BUSCAR, ESCANEO RÁPIDO Y REGISTRAR MOVIMIENTO' }
+  ];
+  function tutorials(i) {
+    i = Number(i || 0);
+    let el = document.getElementById('alphaTut');
+    if (!el) { el = document.createElement('div'); el.id = 'alphaTut'; el.className = 'alpha-cam'; document.body.appendChild(el); }
+    const t = TUTORIALES[i];
+    el.innerHTML = `<div class="alpha-cam-box alpha-tut">
+      <div class="alpha-cam-top"><strong>▶ TUTORIALES</strong><button type="button" class="btn small" onclick="Alpha.tutClose()">CERRAR</button></div>
+      <div class="alpha-seg alpha-cam-seg">${TUTORIALES.map((x, k) => `<button type="button" class="${k === i ? 'on' : ''}" onclick="Alpha.tutorials(${k})">${k + 1}. ${esc(x.title.replace('TUTORIAL ', ''))}</button>`).join('')}</div>
+      <video id="alphaTutVideo" controls playsinline preload="metadata" src="${tutBase() + t.file}" onerror="Alpha.tutMissing()"></video>
+      <div class="muted" id="alphaTutSub">${esc(t.title)} · ${esc(t.sub)}</div></div>`;
+    const v = document.getElementById('alphaTutVideo');
+    if (v) v.addEventListener('error', tutMissing, { once: true });
+  }
+  // En GitHub Pages los videos van junto a la app; desde la versión Apps Script se toman de GitHub Pages.
+  function tutBase() { const h = location.hostname; return (h.endsWith('github.io') || h === 'localhost' || h === '127.0.0.1' || location.protocol === 'file:') ? '' : 'https://xxzaddyxx-lgtm.github.io/inventario-suc301/'; }
+  function tutMissing() { const s = document.getElementById('alphaTutSub'); if (s) s.innerHTML = '<span class="pill black">NO SE PUDO CARGAR EL VIDEO</span> REVISA LA CONEXIÓN O QUE ESTÉ EN LA CARPETA <b>tutoriales</b> DE GITHUB.'; }
+  function tutClose() { const el = document.getElementById('alphaTut'); if (el) { const v = el.querySelector('video'); if (v) v.pause(); el.remove(); } }
 
   /* ---------------- ALPHA 1.4 · REGISTRAR MOVIMIENTO con DEPARTAMENTO › LOTE › ARTÍCULO ---------------- */
   function mvState() { return (st.mv = st.mv || { dept: '', lot: '', sku: '' }); }
@@ -1311,10 +1492,16 @@ const Alpha = (function () {
     dashboard = function () {
       let h = _dashboard();
       h = h.replace('</div><div class="notice">SEMÁFORO', dashMetrics() + '</div><div class="notice">SEMÁFORO');
+      // [ALPHA 1.4.1] atención por prioridad + resurtidos pendientes + avisos + tutoriales
+      h = h.replace('<h3>PRODUCTOS QUE REQUIEREN ATENCIÓN</h3>', '<h3>PRODUCTOS QUE REQUIEREN ATENCIÓN' + attnCount() + '</h3>');
+      h = h.replace('<button type="button" class="btn secondary" onclick="go(\'reports\')">REPORTES EXCEL / INTELISIS</button></div>', '<button type="button" class="btn secondary" onclick="go(\'reports\')">REPORTES EXCEL / INTELISIS</button><button type="button" class="btn secondary" onclick="Alpha.tutorials(0)">▶ TUTORIALES</button></div><div class="alpha-noti-dash">' + notiBlock() + '</div>');
+      h += ordersCard();
       return h;   // [ALPHA 1.3] el equipo y el puntaje viven en EVALUACIÓN
     };
     const _picker = renderLayoutPicker;
     renderLayoutPicker = function () { return decorateLayoutPicker(_picker()); };
+    attentionTable = attentionTable2;
+    // [ALPHA 1.4.1] etiquetas QR por artículo: el usuario decidió NO incluirlas (labelsCard queda sin usar)
     const _resupply = resupply;
     resupply = function () { const h = _resupply(); const i = h.indexOf('<div class="card">'); return i < 0 ? h + bringCard() : h.slice(0, i) + bringCard() + h.slice(i); };
     const _warehouse = warehouse;
@@ -2001,6 +2188,7 @@ const Alpha = (function () {
     applyFolds();
     renderBell();
     applyReadOnly();
+    try { notiScan(); } catch (e) { /* */ }
   }
 
 
@@ -2724,6 +2912,7 @@ const Alpha = (function () {
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
     faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, auditCatalog, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
+    setAttn, notiEnable, lblSet, lblSearch, lblPick, lblAll, lblPrint, tutorials, tutClose, tutMissing, _notiScan: notiScan, _attentionRows: attentionRows, _labelsHtml: labelsHtml,
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs
