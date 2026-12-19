@@ -695,6 +695,7 @@ function loginView() {
       <div class="login-actions">
         <button type="submit" class="btn" id="loginBtn">ENTRAR AL SISTEMA</button>
         <button type="button" class="btn secondary" onclick="recoverPassword()">RECUPERAR CONTRASEÑA</button>
+        <button type="button" class="btn secondary alpha-pub-btn" onclick="window.Alpha && Alpha.pubOpen()">📦 VER EXISTENCIAS EN BODEGA</button>
         <button type="button" class="btn secondary alpha-tut-btn" onclick="window.Alpha && Alpha.tutorials(0)">▶ VER TUTORIALES</button>
       </div>
     </form>

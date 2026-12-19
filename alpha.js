@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.4.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.4.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -12,6 +12,26 @@ const AlphaCore = (function () {
   const U = v => String(v == null ? '' : v).trim().toUpperCase();
   const N = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 
+  const THEMES = ['auto', 'off', 'navidad', 'patrias', 'muertos', 'valentin', 'madres', 'carnaval'];
+  /** Domingo de Pascua (calendario gregoriano). */
+  function easter(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(Date.UTC(y, mo - 1, da));
+  }
+  /** Temporada según la fecha (y, m 1-12, d). Carnaval de La Paz: del jueves al martes antes del Miércoles de Ceniza. */
+  function season(y, m, d) {
+    const md = m * 100 + d;
+    if (md >= 1201 || md <= 106) return 'navidad';
+    const t = Date.UTC(y, m - 1, d), ash = easter(y).getTime() - 46 * 864e5;
+    if (t >= ash - 6 * 864e5 && t < ash) return 'carnaval';
+    if (md >= 207 && md <= 214) return 'valentin';
+    if (md >= 501 && md <= 510) return 'madres';
+    if (md >= 901 && md <= 930) return 'patrias';
+    if ((md >= 1025 && md <= 1031) || (md >= 1101 && md <= 1103)) return 'muertos';
+    return '';
+  }
   function config(settingsAlpha) {
     const s = settingsAlpha || {};
     const c = {
@@ -24,6 +44,7 @@ const AlphaCore = (function () {
     const fl = Array.isArray(s.faults) ? s.faults.map(U).filter(Boolean) : FAULTS.slice();
     c.faults = fl.filter((x, i) => fl.indexOf(x) === i && x !== SIN_SURTIR);
     c.warnDays = Math.min(c.staleDays, Math.max(0, Math.round(N(s.warnDays, Math.round(c.staleDays * 2 / 3)))));
+    c.theme = THEMES.indexOf(String(s.theme || '')) >= 0 ? String(s.theme) : 'auto';   // [ALPHA 1.4.2] tema de temporada
     return c;
   }
 
@@ -354,7 +375,7 @@ const AlphaCore = (function () {
 
   return { DEFAULTS, MOTIVES, zeroKey, skuIndex, resolveSku, CRITERIA, config, minOf, maxOf, target, light, muebles, lastCounts, daysSince, staleLevel, toBring, bySku,
     weekOf, addDays, ymd, evalPct, scores, pendingEvaluations, parseWarehouseRows, normDate, canonical,
-    FAULTS, SIN_SURTIR, cycles, deadlineOf, faultsOf, pendingSurtido, cycleScores, fixText };
+    FAULTS, SIN_SURTIR, cycles, deadlineOf, faultsOf, pendingSurtido, cycleScores, fixText, THEMES, season, easter };
 })();
 
 /* =====================================================================================
@@ -366,7 +387,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.4.1';
+  const LABEL = 'ALPHA 1.4.2';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1035,6 +1056,239 @@ const Alpha = (function () {
   function tutMissing() { const s = document.getElementById('alphaTutSub'); if (s) s.innerHTML = '<span class="pill black">NO SE PUDO CARGAR EL VIDEO</span> REVISA LA CONEXIÓN O QUE ESTÉ EN LA CARPETA <b>tutoriales</b> DE GITHUB.'; }
   function tutClose() { const el = document.getElementById('alphaTut'); if (el) { const v = el.querySelector('video'); if (v) v.pause(); el.remove(); } }
 
+
+  /* ============ ALPHA 1.4.2 · EXISTENCIAS EN BODEGA DESDE EL LOGIN (SOLO VER, SIN SESIÓN) ============ */
+  const pub = { items: [], at: '', dept: '', lot: '', q: '', timer: null, err: '', loading: false, cam: null };
+  async function pubLoad() {
+    pub.loading = true; pubPaint();
+    try {
+      const r = await Sync.api('public.stock', {}, { noAuth: true });
+      pub.items = (r.items || []).map(x => ({ sku: String(x[0]), name: String(x[1]), dept: up(x[2]), lot: up(x[3]), wh: Number(x[4]) || 0 }));
+      pub.at = r.at; pub.err = '';
+    } catch (e) { pub.err = (e && e.message) || 'SIN CONEXIÓN.'; }
+    pub.loading = false; pubPaint();
+  }
+  function pubOpen() {
+    let el = document.getElementById('alphaPub');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'alphaPub'; el.className = 'alpha-cam';
+      el.innerHTML = `<div class="alpha-cam-box alpha-pub">
+        <div class="alpha-cam-top"><strong>📦 EXISTENCIAS EN BODEGA</strong><button type="button" class="btn small" onclick="Alpha.pubClose()">CERRAR</button></div>
+        <div class="footnote">SOLO CONSULTA: AQUÍ NO SE PUEDE MOVER NADA. SE ACTUALIZA SOLA CADA MINUTO.</div>
+        <div class="alpha-pub-f">
+          <select id="pubDept" onchange="Alpha.pubSet('dept',this.value)"></select>
+          <select id="pubLot" onchange="Alpha.pubSet('lot',this.value)"></select>
+          <input id="pubQ" type="search" placeholder="BUSCAR NOMBRE O SKU..." oninput="Alpha.pubSet('q',this.value)" autocomplete="off">
+          <button type="button" class="btn secondary small" onclick="Alpha.pubScan()">📷 SCAN</button>
+        </div>
+        <div id="pubCam" class="alpha-cam-video hide"><video id="pubVideo" playsinline muted autoplay></video><div class="alpha-cam-aim"></div></div>
+        <div class="alpha-pub-st"><span id="pubInfo"></span><button type="button" class="btn secondary small" onclick="Alpha.pubLoad()">↻ ACTUALIZAR</button></div>
+        <div id="pubList" class="alpha-pub-list"></div></div>`;
+      document.body.appendChild(el);
+    }
+    clearInterval(pub.timer);
+    pub.timer = setInterval(() => { if (document.getElementById('alphaPub') && !document.hidden) pubLoad(); }, 60000);
+    pubLoad();
+  }
+  function pubClose() { clearInterval(pub.timer); pubScanStop(); const el = document.getElementById('alphaPub'); if (el) el.remove(); }
+  function pubSet(k, v) {
+    v = up(v);
+    if (k === 'dept') { pub.dept = v; pub.lot = ''; } else if (k === 'lot') pub.lot = v; else pub.q = v;
+    pubPaint(k === 'q');
+  }
+  function pubPaint(onlyList) {
+    if (!document.getElementById('alphaPub')) return;
+    const depts = [...new Set(pub.items.map(x => x.dept))].sort(cmpAlpha);
+    const lots = [...new Set(pub.items.filter(x => x.dept === pub.dept).map(x => x.lot))].sort(natural);
+    if (!onlyList) {
+      document.getElementById('pubDept').innerHTML = `<option value="">TODOS LOS DEPARTAMENTOS</option>` + depts.map(d => `<option value="${esc(d)}" ${d === pub.dept ? 'selected' : ''}>${esc(d)}</option>`).join('');
+      document.getElementById('pubLot').innerHTML = `<option value="">TODOS LOS LOTES</option>` + lots.map(l => `<option value="${esc(l)}" ${l === pub.lot ? 'selected' : ''}>${esc(l)}</option>`).join('');
+      document.getElementById('pubLot').disabled = !pub.dept;
+    }
+    const q = pub.q, qz = q.replace(/^0+/, '');
+    const list = pub.items.filter(x => (!pub.dept || x.dept === pub.dept) && (!pub.lot || x.lot === pub.lot) &&
+      (!q || up(x.name).includes(q) || up(x.sku).includes(q) || (qz && up(x.sku).replace(/^0+/, '') === qz)));
+    const tot = list.reduce((a, x) => a + x.wh, 0);
+    const hhmm = pub.at ? new Date(pub.at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mazatlan' }) : '--:--';
+    document.getElementById('pubInfo').innerHTML = pub.loading && !pub.items.length ? 'CARGANDO…' : pub.err ? `<span class="pill black">${esc(pub.err)}</span>` :
+      `<b>${list.length}</b> ARTÍCULO(S) · <b>${tot}</b> PZ · ACTUALIZADO ${hhmm}${pub.loading ? ' · ↻' : ''}`;
+    document.getElementById('pubList').innerHTML = list.length ? `<div class="alpha-pub-h"><span>ARTÍCULO</span><span>EN BODEGA</span></div>${list.slice(0, 600).map(x => `<div class="alpha-pub-r"><div><b>${esc(x.name)}</b><small>${esc(x.sku)} · ${esc(x.dept)} › ${esc(x.lot)}</small></div><div class="n">${x.wh}<small>PZ</small></div></div>`).join('')}${list.length > 600 ? '<div class="footnote">MOSTRANDO 600. USA EL FILTRO O EL BUSCADOR.</div>' : ''}`
+      : `<div class="empty">${pub.loading ? 'CARGANDO…' : q ? 'NO HAY PIEZAS EN BODEGA DE ' + esc(q) + '.' : 'SIN ARTÍCULOS.'}</div>`;
+  }
+  async function pubScan() {
+    if (pub.cam) return pubScanStop();
+    if (!navigator.mediaDevices?.getUserMedia || !('BarcodeDetector' in window)) { document.getElementById('pubQ').focus(); return toast('CÁMARA NO SOPORTADA: ESCRIBE EL CÓDIGO O USA EL LECTOR.'); }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      pub.cam = { stream };
+      const box = document.getElementById('pubCam'); box.classList.remove('hide');
+      const v = document.getElementById('pubVideo'); v.srcObject = stream; try { await v.play(); } catch (e) { /* */ }
+      const det = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'itf', 'qr_code'] });
+      pub.cam.timer = setInterval(async () => {
+        if (!pub.cam || v.readyState < 2) return;
+        try { const r = await det.detect(v); if (r && r.length) { const code = up(r[0].rawValue).replace(/\s+/g, ''); pubScanStop(); document.getElementById('pubQ').value = code; pubSet('q', code); beep(true); } } catch (e) { /* */ }
+      }, 250);
+    } catch (e) { pubScanStop(); toast('NO SE PUDO ABRIR LA CÁMARA (REVISA EL PERMISO).'); }
+  }
+  function pubScanStop() {
+    const c = pub.cam; pub.cam = null;
+    if (c) { clearInterval(c.timer); try { c.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* */ } }
+    const box = document.getElementById('pubCam'); if (box) box.classList.add('hide');
+  }
+
+
+  /* ============ ALPHA 1.4.2 · TEMAS DE TEMPORADA (logo, adornos y musiquita en el login) ============ */
+  const TH_KEY = 'suc301.alpha.theme', MUS_KEY = 'suc301.alpha.music';
+  const TH = {
+    navidad:  { name: 'NAVIDAD', fx: 'snow', colors: ['#ffffff', '#e0f2fe'], band: ['#e11d48', '#16a34a', '#f59e0b', '#2563eb', '#e11d48', '#16a34a'] },
+    patrias:  { name: 'FIESTAS PATRIAS', fx: 'confetti', colors: ['#006847', '#ffffff', '#ce1126'], band: ['#006847', '#ffffff', '#ce1126'] },
+    muertos:  { name: 'DÍA DE MUERTOS', fx: 'petals', colors: ['#f59e0b', '#f97316', '#fbbf24'], band: ['#f97316', '#a21caf', '#ec4899', '#facc15', '#22c55e'] },
+    valentin: { name: 'SAN VALENTÍN', fx: 'hearts', colors: ['#e11d48', '#fb7185', '#f9a8d4'], band: ['#e11d48', '#fb7185', '#fda4af'] },
+    madres:   { name: 'DÍA DE LAS MADRES', fx: 'petals', colors: ['#f9a8d4', '#f472b6', '#fde68a'], band: ['#f472b6', '#f9a8d4', '#c084fc'] },
+    carnaval: { name: 'CARNAVAL', fx: 'confetti', colors: ['#f43f5e', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#14b8a6'], band: ['#f43f5e', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7'] }
+  };
+  const ACC = {   // adorno para el logo (SVG propio)
+    navidad: `<svg viewBox="0 0 120 90"><path d="M14 74 Q30 20 78 10 Q104 8 110 40 Q98 26 84 30 Q62 38 50 74 Z" fill="#d61f2c"/><path d="M84 30 Q98 26 110 40 L104 46 Q96 36 86 38 Z" fill="#b5121b"/><rect x="6" y="66" width="56" height="16" rx="8" fill="#fff"/><circle cx="108" cy="44" r="10" fill="#fff"/></svg>`,
+    patrias: `<svg viewBox="0 0 80 80"><g transform="translate(40 34)"><circle r="20" fill="#006847"/><circle r="14" fill="#fff"/><circle r="8" fill="#ce1126"/></g><path d="M30 50 L22 78 L32 72 L36 52Z" fill="#006847"/><path d="M50 50 L58 78 L48 72 L44 52Z" fill="#ce1126"/></svg>`,
+    muertos: `<svg viewBox="0 0 120 50">${[10, 32, 56, 80, 104].map((x, i) => `<g transform="translate(${x} ${i % 2 ? 22 : 28})">${[0, 45, 90, 135, 180, 225, 270, 315].map(a => `<ellipse rx="5" ry="9" fill="${i % 2 ? '#f97316' : '#f59e0b'}" transform="rotate(${a}) translate(0 -7)"/>`).join('')}<circle r="5" fill="#c2410c"/></g>`).join('')}</svg>`,
+    valentin: `<svg viewBox="0 0 60 56"><path d="M30 52 C6 36 2 22 10 12 C18 2 28 6 30 14 C32 6 42 2 50 12 C58 22 54 36 30 52Z" fill="#e11d48" stroke="#fff" stroke-width="3"/></svg>`,
+    madres: `<svg viewBox="0 0 70 70"><g transform="translate(35 32)">${[0, 72, 144, 216, 288].map(a => `<ellipse rx="10" ry="15" fill="#f472b6" transform="rotate(${a}) translate(0 -12)"/>`).join('')}<circle r="8" fill="#fde68a"/></g><path d="M35 46 L35 68" stroke="#16a34a" stroke-width="4"/></svg>`,
+    carnaval: `<svg viewBox="0 0 120 56"><path d="M6 20 Q30 4 60 18 Q90 4 114 20 Q112 44 84 44 Q68 44 60 32 Q52 44 36 44 Q8 44 6 20Z" fill="#a855f7" stroke="#facc15" stroke-width="4"/><ellipse cx="36" cy="27" rx="12" ry="7" fill="#fff"/><ellipse cx="84" cy="27" rx="12" ry="7" fill="#fff"/><path d="M60 14 Q64 0 76 2" stroke="#22c55e" stroke-width="4" fill="none"/></svg>`
+  };
+  function mzt() {   // fecha de hoy en La Paz, BCS
+    try { const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mazatlan', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).split('-').map(Number); return p; }
+    catch (e) { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()]; }
+  }
+  function themeMode() {
+    if (db && db.alphaSettings && db.alphaSettings.theme) return db.alphaSettings.theme;
+    try { return localStorage.getItem(TH_KEY) || 'auto'; } catch (e) { return 'auto'; }
+  }
+  function themeNow() {
+    const m = themeMode();
+    if (m === 'off') return '';
+    if (m !== 'auto') return TH[m] ? m : '';
+    const t = mzt(); return C.season(t[0], t[1], t[2]);
+  }
+  function band(colors, kind) {
+    const n = 18, w = 100 / n;
+    if (kind === 'navidad') return `<svg viewBox="0 0 100 8" preserveAspectRatio="none"><path d="M0 1 Q${w * 4.5} 6 ${w * 9} 1 T100 1" stroke="#1f2937" stroke-width=".35" fill="none"/>${Array.from({ length: n }, (_, i) => { const x = w * i + w / 2, y = 1 + 4 * Math.sin(Math.PI * ((x % (w * 9)) / (w * 9))); return `<ellipse cx="${x}" cy="${y + 1.4}" rx=".9" ry="1.4" fill="${colors[i % colors.length]}" class="bulb" style="animation-delay:${(i % 4) * .4}s"/>`; }).join('')}</svg>`;
+    return `<svg viewBox="0 0 100 9" preserveAspectRatio="none"><line x1="0" y1=".6" x2="100" y2=".6" stroke="#444" stroke-width=".3"/>${Array.from({ length: n }, (_, i) => `<path d="M${w * i + .5} .6 H${w * (i + 1) - .5} V7 L${w * i + w / 2} 8.6 L${w * i + .5} 7 Z" fill="${colors[i % colors.length]}" opacity=".92"/>`).join('')}</svg>`;
+  }
+  let fxRaf = 0;
+  function fxStart(t) {
+    cancelAnimationFrame(fxRaf);
+    let cv = document.getElementById('alphaFx');
+    if (!t || !document.querySelector('#loginUser')) { if (cv) cv.remove(); return; }
+    try { if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch (e) { /* */ }
+    if (!cv) { cv = document.createElement('canvas'); cv.id = 'alphaFx'; document.body.appendChild(cv); }
+    const g = cv.getContext('2d'), T = TH[t];
+    const W = () => (cv.width = innerWidth, cv.height = innerHeight);
+    W(); window.onresize = W;
+    const N = Math.min(46, Math.round(innerWidth / 26));
+    const P = Array.from({ length: N }, () => ({ x: Math.random() * innerWidth, y: Math.random() * innerHeight, r: 2 + Math.random() * 4, v: .35 + Math.random() * .8, a: Math.random() * 6.28, s: (Math.random() - .5) * .04, c: T.colors[Math.floor(Math.random() * T.colors.length)] }));
+    const heart = (x, y, r) => { g.beginPath(); g.moveTo(x, y + r * .9); g.bezierCurveTo(x - r * 2, y - r * .4, x - r * .7, y - r * 1.8, x, y - r * .5); g.bezierCurveTo(x + r * .7, y - r * 1.8, x + r * 2, y - r * .4, x, y + r * .9); g.fill(); };
+    const step = () => {
+      if (!document.getElementById('alphaFx')) return;
+      if (!document.querySelector('#loginUser')) { cv.remove(); return; }
+      g.clearRect(0, 0, cv.width, cv.height);
+      P.forEach(p => {
+        p.y += p.v; p.a += p.s; p.x += Math.sin(p.a) * .5;
+        if (p.y > cv.height + 10) { p.y = -10; p.x = Math.random() * cv.width; }
+        g.fillStyle = p.c; g.globalAlpha = T.fx === 'snow' ? .85 : .75;
+        if (T.fx === 'hearts') heart(p.x, p.y, p.r);
+        else if (T.fx === 'confetti') { g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.fillRect(-p.r, -p.r / 2.5, p.r * 2, p.r / 1.25); g.restore(); }
+        else if (T.fx === 'petals') { g.beginPath(); g.ellipse(p.x, p.y, p.r, p.r * 1.7, p.a, 0, 6.28); g.fill(); }
+        else { g.shadowColor = '#64748b'; g.shadowBlur = 3; g.beginPath(); g.arc(p.x, p.y, p.r * .8, 0, 6.28); g.fill(); g.shadowBlur = 0; }
+      });
+      fxRaf = requestAnimationFrame(step);
+    };
+    fxRaf = requestAnimationFrame(step);
+  }
+  function applyTheme() {
+    if (document.querySelector('#loginUser') && !st.thFetched) { st.thFetched = true; themeFetch(); }
+    const t = themeNow();
+    document.body.dataset.season = t || '';
+    document.querySelectorAll('.alpha-acc, .alpha-band').forEach(e => { if (!t || e.dataset.t !== t) e.remove(); });
+    if (!t) { fxStart(''); musicSync(); return; }
+    document.querySelectorAll('.login-logo, .brand-logo').forEach(l => {
+      if (!l.querySelector('.alpha-acc')) { const a = document.createElement('span'); a.className = 'alpha-acc alpha-acc-' + t; a.dataset.t = t; a.innerHTML = ACC[t]; l.appendChild(a); }
+    });
+    const card = document.querySelector('.login-wall');
+    if (card && !card.querySelector('.alpha-band')) { const b = document.createElement('div'); b.className = 'alpha-band alpha-band-' + t; b.dataset.t = t; b.innerHTML = band(TH[t].band, t); card.prepend(b); }
+    if (!document.getElementById('alphaFx')) fxStart(t);
+    musicSync();
+  }
+  /* ---- musiquita del login (se genera en el navegador; no hay archivos) ---- */
+  const MEL = {
+    // Jingle Bells (J. Pierpont, 1857 · dominio público): [nota MIDI, tiempos]
+    navidad: [[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],[65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[64,1],[62,1],[62,1],[64,1],[62,2],[67,2],
+              [64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],[65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[67,1],[67,1],[65,1],[62,1],[60,4]],
+    // melodías propias tipo cajita musical
+    patrias: [[67,1],[72,1],[76,1],[79,2],[76,1],[74,1],[72,1],[74,2],[71,1],[67,1],[71,1],[74,2],[72,1],[71,1],[69,1],[67,3]],
+    muertos: [[69,1],[72,1],[76,1],[75,2],[72,1],[71,1],[69,1],[68,2],[64,1],[69,1],[72,1],[71,2],[68,1],[69,3]],
+    valentin: [[72,1],[76,1],[79,1],[77,2],[76,1],[74,1],[72,1],[74,2],[69,1],[72,1],[76,1],[74,3]],
+    madres: [[72,1],[74,1],[76,1],[79,2],[77,1],[76,1],[74,1],[72,2],[69,1],[71,1],[72,3]],
+    carnaval: [[72,.5],[76,.5],[79,.5],[84,1],[79,.5],[76,.5],[77,1],[74,1],[71,.5],[74,.5],[77,.5],[79,1],[76,.5],[72,.5],[74,1],[72,2]]
+  };
+  const mus = { ctx: null, timer: null, on: false };
+  function musicWanted() { try { return localStorage.getItem(MUS_KEY) === 'on'; } catch (e) { return false; } }
+  function musicPlay(t) {
+    musicStop();
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (!A || !MEL[t]) return;
+    mus.ctx = mus.ctx || new A();
+    try { mus.ctx.resume(); } catch (e) { /* */ }
+    const ctx = mus.ctx, beat = t === 'carnaval' ? .32 : .42, mel = MEL[t];
+    const note = (m, at, len, vol) => {
+      const f = 440 * Math.pow(2, (m - 69) / 12), o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o2.type = 'triangle'; o.frequency.value = f; o2.frequency.value = f * 2;
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + .01); g.gain.exponentialRampToValueAtTime(.0008, at + Math.max(.5, len * 1.6));
+      const g2 = ctx.createGain(); g2.gain.value = .25; o2.connect(g2); g2.connect(g); o.connect(g); g.connect(ctx.destination);
+      o.start(at); o2.start(at); o.stop(at + len * 1.7 + .1); o2.stop(at + len * 1.7 + .1);
+    };
+    const loop = () => {
+      if (!mus.on) return;
+      let at = ctx.currentTime + .08, i = 0;
+      mel.forEach(([m, d]) => { note(m, at, d * beat, .055); if (i++ % 4 === 0) note(m - 24, at, beat * 2, .025); at += d * beat; });
+      mus.timer = setTimeout(loop, (at - ctx.currentTime + beat * 2) * 1000);
+    };
+    mus.on = true; loop();
+  }
+  function musicStop() { mus.on = false; clearTimeout(mus.timer); }
+  function musicSync() {
+    const t = themeNow(), login = !!document.querySelector('#loginUser');
+    let b = document.getElementById('alphaMusicBtn');
+    if (!login || !t) { if (b) b.remove(); musicStop(); return; }
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'alphaMusicBtn'; b.className = 'alpha-music'; b.onclick = musicToggle; document.body.appendChild(b); }
+    b.textContent = mus.on ? '🔊' : '🔇'; b.title = mus.on ? 'APAGAR MÚSICA' : 'PRENDER MÚSICA';
+    if (musicWanted() && !mus.on && !mus.armed) {   // el navegador pide un toque antes de sonar
+      mus.armed = true;
+      const go1 = () => { document.removeEventListener('pointerdown', go1, true); mus.armed = false; if (musicWanted() && document.querySelector('#loginUser') && !mus.on) { musicPlay(themeNow()); musicSync(); } };
+      document.addEventListener('pointerdown', go1, true);
+    }
+  }
+  function musicToggle(ev) {
+    if (ev) ev.stopPropagation();
+    const on = !mus.on;
+    try { localStorage.setItem(MUS_KEY, on ? 'on' : 'off'); } catch (e) { /* */ }
+    if (on) musicPlay(themeNow()); else musicStop();
+    musicSync();
+  }
+  async function themeFetch() {   // en el login, sin sesión: qué tema escogió el ADMIN
+    try { const r = await Sync.api('public.info', {}, { noAuth: true }); if (r && r.theme) { localStorage.setItem(TH_KEY, r.theme); applyTheme(); } } catch (e) { /* sin internet: se queda el último */ }
+  }
+  function themeCard() {
+    if (!isAdm()) return '';
+    const m = cfg().theme || 'auto', now = themeNow();
+    const opts = [['auto', 'AUTOMÁTICO (SEGÚN LA FECHA)'], ['off', 'APAGADO']].concat(Object.keys(TH).map(k => [k, TH[k].name]));
+    return `<div class="card section alpha-card"><h3>TEMA DE TEMPORADA</h3>
+      <div class="muted">ADORNOS EN EL LOGO Y EN EL LOGIN, CON MUSIQUITA OPCIONAL (🔊, SOLO EN EL LOGIN). EN AUTOMÁTICO: NAVIDAD 1 DIC–6 ENE · CARNAVAL (JUEVES A MARTES ANTES DE CENIZA) · SAN VALENTÍN 7–14 FEB · MADRES 1–10 MAY · PATRIAS SEPTIEMBRE · MUERTOS 25 OCT–3 NOV.</div>
+      <div class="row" style="gap:10px;align-items:end;margin-top:10px"><div class="field" style="margin:0"><label>TEMA</label><select id="themeSel">${opts.map(([k, n]) => `<option value="${k}" ${k === m ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <button type="button" class="btn" onclick="Alpha.themeSave()">GUARDAR PARA TODOS</button></div>
+      <div class="footnote">AHORA SE VE: <b>${now ? TH[now].name : 'SIN TEMA'}</b>.</div></div>`;
+  }
+  function themeSave() { if (!isAdm()) return; const v = document.getElementById('themeSel').value; putSettings({ theme: v }); try { localStorage.setItem(TH_KEY, v); } catch (e) { /* */ } applyTheme(); toast('TEMA GUARDADO PARA TODOS.'); }
+
   /* ---------------- ALPHA 1.4 · REGISTRAR MOVIMIENTO con DEPARTAMENTO › LOTE › ARTÍCULO ---------------- */
   function mvState() { return (st.mv = st.mv || { dept: '', lot: '', sku: '' }); }
   function mvLotOpts(m) { return `<option value="">TODOS LOS LOTES</option>` + (m.dept ? getSortedLots(m.dept, false) : []).map(l => `<option value="${esc(l.name)}" ${m.lot === up(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join(''); }
@@ -1513,7 +1767,7 @@ const Alpha = (function () {
       return i < 0 ? h + cards : h.slice(0, i) + cards + h.slice(i);
     };
     const _admin = admin;
-    admin = function () { if (isAdm() && !(db.users || []).length && navigator.onLine && !st.usersAsked) { st.usersAsked = true; setTimeout(() => loadUsers(), 0); } return _admin() + adminCard(); };
+    admin = function () { if (isAdm() && !(db.users || []).length && navigator.onLine && !st.usersAsked) { st.usersAsked = true; setTimeout(() => loadUsers(), 0); } return _admin() + adminCard() + themeCard(); };
     const _login = loginView;
     loginView = function () { return _login().replace('<h2>INICIO DE SESIÓN · SUC. 301</h2>', `<h2>INICIO DE SESIÓN · SUC. 301</h2><div class="alpha-login-tag"><span class="alpha-tag">${LABEL}</span></div>`); };
     const _scan = applyQuickScan;
@@ -2189,6 +2443,7 @@ const Alpha = (function () {
     renderBell();
     applyReadOnly();
     try { notiScan(); } catch (e) { /* */ }
+    try { applyTheme(); } catch (e) { /* */ }
   }
 
 
@@ -2912,6 +3167,8 @@ const Alpha = (function () {
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
     faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, auditCatalog, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
+    themeSave, _themeNow: themeNow, _applyTheme: applyTheme, _mus: mus, musicToggle, themeFetch,
+    pubOpen, pubClose, pubSet, pubLoad, pubScan, _pub: pub,
     setAttn, notiEnable, lblSet, lblSearch, lblPick, lblAll, lblPrint, tutorials, tutClose, tutMissing, _notiScan: notiScan, _attentionRows: attentionRows, _labelsHtml: labelsHtml,
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
