@@ -486,3 +486,14 @@ body.alpha-zfull .alpha-help{display:none}
 
 /* ===== ALPHA 1.6.1 · rollos acostados (Decoración vertical): aro en forma de barra ===== */
 .alpha-ring.alpha-rollos .layout-auto-pin{width:var(--pw,120px);height:var(--ph,26px);border-radius:999px}
+
+/* ===== ALPHA 1.6.2 · piña completa (A: dejar el dedo · B: TODO COMPLETO) y siguiente mueble ===== */
+.alpha-ring .layout-auto-pin{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.alpha-ring .layout-auto-pin.qa{border-color:#1d6fd8;border-style:dashed;border-width:3.5px}
+.alpha-ring .layout-auto-pin.qa::after{background:#1d6fd8!important}
+.alpha-fullbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.alpha-fullbar small{color:var(--muted);font-size:12px;font-weight:700}
+.alpha-qa-txt{color:#1d6fd8}
+.alpha-next{background:#fcecee;border-radius:14px;padding:14px;margin:10px 0;text-align:center}
+.alpha-next b{display:block;font-size:20px;margin:4px 0}.alpha-next small{color:var(--muted);font-weight:700}
+.alpha-next-go{font-size:16px;padding:14px 18px}

@@ -1,11 +1,11 @@
-/* ALPHA.JS · ALPHA 1.6.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.6.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
 const AlphaCore = (function () {
   const DAY = 86400000;
   const DEFAULTS = { motiveLimit: 5, warnDays: 10, staleDays: 15, autoWeight: 60, surtidoDays: 4, countWeight: 40, deadlineHour: 8 };
-  const FAULTS = ['MAL ACOMODO', 'MAL PRECIADO', 'SIN ETIQUETAS', 'ROLLOS ROTOS'];   // [ALPHA 1.3] SIN SURTIR es automática
+  const FAULTS = ['MAL ACOMODO', 'MAL PRECIADO', 'SIN ETIQUETAS', 'ROLLOS ROTOS', 'PIEZAS POR EMPATAR'];   // [ALPHA 1.3] SIN SURTIR es automática
   const MOTIVES = ['ERROR DE CONTEO ANTERIOR', 'MERCANCÍA DAÑADA', 'FALTANTE / NO SE ENCONTRÓ', 'SE PASÓ A OTRO MUEBLE', 'OTRO'];
   const CRITERIA = [['acomodo', 'ACOMODO'], ['limpieza', 'LIMPIEZA'], ['etiquetas', 'ETIQUETAS'], ['exhibicion', 'EXHIBICIÓN COMPLETA']];
   const SIN_SURTIR = 'SIN SURTIR';
@@ -42,7 +42,9 @@ const AlphaCore = (function () {
       countWeight: Math.min(100, Math.max(0, Math.round(N(s.countWeight, DEFAULTS.countWeight))))
     };
     const fl = Array.isArray(s.faults) ? s.faults.map(U).filter(Boolean) : FAULTS.slice();
+    if (Array.isArray(s.faults) && !s.faultsV162 && fl.indexOf('PIEZAS POR EMPATAR') < 0) fl.push('PIEZAS POR EMPATAR');   // [ALPHA 1.6.2] se agrega a listas ya guardadas
     c.faults = fl.filter((x, i) => fl.indexOf(x) === i && x !== SIN_SURTIR);
+    c.faultsV162 = true;   // la lista que sale de aquí ya trae la migración; si el admin quita PIEZAS POR EMPATAR, no regresa
     c.warnDays = Math.min(c.staleDays, Math.max(0, Math.round(N(s.warnDays, Math.round(c.staleDays * 2 / 3)))));
     c.theme = THEMES.indexOf(String(s.theme || '')) >= 0 ? String(s.theme) : 'auto';   // [ALPHA 1.4.2] tema de temporada
     return c;
@@ -387,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.6.1';
+  const LABEL = 'ALPHA 1.6.2';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1885,11 +1887,15 @@ const Alpha = (function () {
       }
       return _closePhys(invId);
     };
+    // [ALPHA 1.6.2] corregir en la tabla (+ / − o escribir) también confirma una piña azul
+    const _adj = adjustCustom; adjustCustom = function (id, pos, d) { const c = db.counts.find(x => x.id === id); const e = c && c.entries[pos]; if (e && e.auto) delete e.auto; return _adj(id, pos, d); };
+    const _scq = setCustomQty; setCustomQty = function (id, pos, v) { const c = db.counts.find(x => x.id === id); const e = c && c.entries[pos]; if (e && e.auto) delete e.auto; return _scq(id, pos, v); };
     // [ALPHA 1.2] FINALIZAR ya no cambia el piso: el conteo queda listo y el ADMIN lo autoriza en Inventarios.
     finishCount = function (id) {
       const c = db.counts.find(x => x.id === id);
       if (!c) return;
       if (up(c.status) === 'COMPLETADO') return toast('ESTE CONTEO YA ESTÁ FINALIZADO.');
+      { const n = autoLeft(c); if (n && !confirm(`HAY ${n} PIÑA(S) EN AZUL SIN CONFIRMAR (LLENADAS CON "TODO COMPLETO").\n\n¿YA LAS REVISASTE Y FINALIZAR ASÍ?`)) return; if (n) { c.autoConfirmedAtFinish = n; Object.values(c.entries || {}).forEach(e => { if (e) delete e.auto; }); } }   // [ALPHA 1.6.2]
       const home = findLayoutAnyLot(c.layoutId);
       if (!home && !Object.keys(c.entries || {}).length) return toast('REGISTRA AL MENOS UNA POSICIÓN.');
       c.status = 'COMPLETADO'; c.closed = new Date().toISOString(); c.flow = 'inv';
@@ -1898,6 +1904,7 @@ const Alpha = (function () {
       const ses = activeSessionFor(c.dept);
       toast(ses ? `CONTEO TERMINADO. YA APARECE EN EL INVENTARIO ${ses.date} DE ${ses.dept}; EL ADMINISTRADOR AUTORIZA LAS DIFERENCIAS.`
         : 'CONTEO TERMINADO. EL ADMINISTRADOR LO AUTORIZA EN INVENTARIOS (LAS EXISTENCIAS AÚN NO CAMBIAN).');
+      if (up(c.status) === 'COMPLETADO' && page === 'checklist') setTimeout(() => offerNext(c), 300);   // [ALPHA 1.6.2] siguiente mueble
     };
     // [ALPHA 1.2] la lista de Inventarios muestra lo contado en los círculos
     const _detail = renderPhysicalInventoryDetail;
@@ -2503,10 +2510,110 @@ const Alpha = (function () {
     sc.addEventListener('touchend', e => { if (e.touches.length < 2) p0 = null; }, { passive: true });
     pinFit(fr, s);
     sc.scrollLeft = s.sl; sc.scrollTop = s.st;
+    try { pinFull(fr, c); } catch (e) { console.warn(e); }   // [ALPHA 1.6.2]
+    if (up(c.status) !== 'COMPLETADO' && !isSup()) {
+      const n = autoLeft(c);
+      hold.insertAdjacentHTML('afterend', `<div class="alpha-fullbar"><button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.fillAll(${c.id})">✔ TODO COMPLETO</button><small>${n ? `<b class="alpha-qa-txt">${n} EN AZUL POR CONFIRMAR</b> · ` : ''}DEJA EL DEDO EN UNA PIÑA = PIÑA COMPLETA</small></div>`);
+    }
   }
   window.addEventListener('resize', () => document.querySelectorAll('.alpha-zsc .layout-frame').forEach(fr => {
     const s = PZ[fr.dataset.ly]; if (s) pinFit(fr, s);
   }));
+
+  /* =========================== [ALPHA 1.6.2] PIÑA COMPLETA + SIGUIENTE MUEBLE =========================== */
+  /** Meta de UNA posición: la meta del artículo en este mueble repartida entre sus posiciones. */
+  function posGoal(layout, pos) {
+    const items = layout.items || [], it = items.find(x => x.pos === pos);
+    if (!it) return 0;
+    const zk = C.zeroKey(it.sku);
+    const same = items.filter(x => C.zeroKey(x.sku) === zk).sort((a, b) => (Number(a.pos) || 0) - (Number(b.pos) || 0));
+    const gk = Object.keys(layout.goals || {}).find(k => C.zeroKey(k) === zk);
+    let goal = gk !== undefined ? Number(layout.goals[gk]) : NaN;
+    if (!Number.isFinite(goal)) { const p = (db.products || []).find(x => C.zeroKey(x.sku) === zk); goal = p ? Number(p.goal) || 0 : 0; }
+    const n = same.length || 1, i = Math.max(0, same.indexOf(it));
+    return Math.floor(goal / n) + (i < goal % n ? 1 : 0);
+  }
+  function cntLayout(c) { const lot = db.lots.find(x => x.id === c.lotId); return lot && (lot.layouts || []).find(x => x.id === c.layoutId); }
+  function fillPos(id, pos, auto) {
+    const c = db.counts.find(x => x.id === id);
+    if (!c || up(c.status) === 'COMPLETADO') return 0;
+    const ly = cntLayout(c), it = ly && (ly.items || []).find(x => x.pos === pos);
+    if (!it) return 0;
+    const g = posGoal(ly, pos);
+    const e = c.entries[pos] || { sku: up(it.sku), qty: 0, note: '' };
+    e.qty = g; e.user = up(db.user); e.at = new Date().toISOString();
+    if (auto) e.auto = true; else delete e.auto;
+    c.entries[pos] = e;
+    return g;
+  }
+  function pinPos(b) { const m = String(b.getAttribute('onclick') || '').match(/incrementCustom\((\d+),\s*([^)]+)\)/); return m ? [Number(m[1]), isNaN(m[2]) ? m[2].replace(/['"]/g, '') : Number(m[2])] : null; }
+  /** A · dejar el dedo en una piña = piña completa.  Tocar una piña azul (llenada con TODO COMPLETO) = confirmarla. */
+  function pinFull(fr, c) {
+    fr.querySelectorAll('.layout-auto-pin').forEach(b => {
+      const pp = pinPos(b); if (!pp) return;
+      const e = (c.entries || {})[pp[1]];
+      b.classList.toggle('qa', !!(e && e.auto));
+      let t = null, x0 = 0, y0 = 0;
+      const stop = () => { if (t) { clearTimeout(t); t = null; } };
+      b.addEventListener('pointerdown', ev => {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        x0 = ev.clientX; y0 = ev.clientY; stop();
+        t = setTimeout(() => {
+          t = null; b.dataset.lp = '1';
+          const g = fillPos(pp[0], pp[1], false);
+          try { navigator.vibrate && navigator.vibrate(40); } catch (e2) { /* */ }
+          save(); drawCount(pp[0]);
+          toast(g ? `PIÑA COMPLETA: ${g} PZ (SU META).` : 'ESTA PIÑA NO TIENE META: CUÉNTALA A MANO.');
+        }, 550);
+      });
+      b.addEventListener('pointermove', ev => { if (t && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) stop(); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(k => b.addEventListener(k, stop));
+      b.addEventListener('contextmenu', ev => ev.preventDefault());
+    });
+    fr.addEventListener('click', ev => {
+      const b = ev.target.closest && ev.target.closest('.layout-auto-pin'); if (!b) return;
+      if (b.dataset.lp) { delete b.dataset.lp; ev.stopPropagation(); ev.preventDefault(); return; }
+      const pp = pinPos(b); if (!pp) return;
+      const cc = db.counts.find(x => x.id === pp[0]), e = cc && cc.entries[pp[1]];
+      if (e && e.auto) { delete e.auto; e.user = up(db.user); e.at = new Date().toISOString(); ev.stopPropagation(); ev.preventDefault(); save(); drawCount(pp[0]); toast(`CONFIRMADA: ${e.qty} PZ. SI HAY OTRA CANTIDAD, TOCA PARA SUMAR O CORRIGE EN LA TABLA.`); }
+    }, true);
+  }
+  /** B · TODO COMPLETO: llena con su meta las piñas que siguen en 0; quedan en azul hasta confirmarlas. */
+  function fillAll(id) {
+    const c = db.counts.find(x => x.id === id);
+    if (!c || up(c.status) === 'COMPLETADO') return;
+    const ly = cntLayout(c); if (!ly) return;
+    const todo = (ly.items || []).filter(it => !Number((c.entries[it.pos] || {}).qty));
+    if (!todo.length) return toast('TODAS LAS PIÑAS YA TIENEN CANTIDAD.');
+    if (!confirm(`¿LLENAR ${todo.length} PIÑA(S) QUE ESTÁN EN 0 CON SU META?\n\nQUEDAN EN AZUL "POR CONFIRMAR": TOCA CADA UNA AL REVISARLA. SI TIENE OTRA CANTIDAD, CORRÍGELA.`)) return;
+    let n = 0; todo.forEach(it => { if (fillPos(id, it.pos, true)) n++; });
+    save(); drawCount(id);
+    toast(`${n} PIÑA(S) LLENADAS CON SU META. FALTA CONFIRMARLAS (AZUL).`);
+  }
+  function autoLeft(c) { return Object.values(c.entries || {}).filter(e => e && e.auto).length; }
+  /** Siguiente mueble sin contar: primero los míos, luego el mismo lote, luego el mismo departamento. */
+  function nextFor(c) {
+    const pr = progress(), mine = new Set(mineIds());
+    const left = allMuebles().filter(m => m.id !== String(c.layoutId) && !pr.done[m.id] && (m.items || []).length && !(db.counts || []).some(x => String(x.layoutId) === m.id && up(x.status) !== 'COMPLETADO' && x !== c));
+    const sameLot = left.filter(m => String(m.lotId) === String(c.lotId)), sameDept = left.filter(m => up(m.dept) === up(c.dept));
+    const cur = up(c.layoutName || ''), byName = l => l.slice().sort((a, b) => natural(a.name, b.name));
+    // en orden de ruta: el que sigue por nombre después del actual (luego vuelve al principio)
+    const pick = l => { const o = byName(l); const mi = o.filter(m => mine.has(m.id)); const L = mi.length ? mi : o; return L.find(m => natural(m.name, cur) > 0) || L[0]; };
+    return pick(sameLot) || pick(sameDept.filter(m => mine.has(m.id))) || pick(sameDept) || null;
+  }
+  function offerNext(c) {
+    if (isSup()) return;
+    const m = nextFor(c);
+    if (!m) { toast('CONTEO TERMINADO. YA NO HAY MUEBLES PENDIENTES EN ESTE DEPARTAMENTO 🎉'); return; }
+    st.nextId = m.id; let s = 5;
+    modal(`<h3>✔ CONTEO TERMINADO</h3><div class="alpha-next"><small>SIGUIENTE MUEBLE</small><b>${esc(up(m.name))}</b><small>${esc(m.dept)} · ${esc(m.lotName || '')}</small></div>
+      <div class="actions"><button type="button" class="btn alpha-next-go" data-ro="ok" onclick="Alpha.goNext()">CONTAR AHORA (<span id="alphaNextS">${s}</span>)</button>
+      <button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.stopNext()">ESCOGER OTRO</button></div>`);
+    clearInterval(st.nextT);
+    st.nextT = setInterval(() => { s--; const el = document.getElementById('alphaNextS'); if (!el) { clearInterval(st.nextT); return; } el.textContent = s; if (s <= 0) goNext(); }, 1000);
+  }
+  function goNext() { clearInterval(st.nextT); const id = st.nextId; st.nextId = null; if (id) countMueble(id); }
+  function stopNext() { clearInterval(st.nextT); st.nextId = null; close(); st.pick = true; render(); }
 
   /* =========================== [ALPHA 1.6] FÁCIL PARA TODOS =========================== */
   const SEC = { dashboard: 'inicio', checklist: 'checklist', warehouse: 'bodega', resupply: 'surtidos', inventory: 'inventarios', reports: 'reportes', evaluation: 'evaluacion', admin: 'ajustes' };
@@ -2688,7 +2795,7 @@ const Alpha = (function () {
     if (!bar) { bar = document.createElement('div'); bar.id = 'alphaSteps'; bar.className = 'alpha-stepbox'; card.insertBefore(bar, card.firstChild); }
     bar.innerHTML = stepsBar() + (counting ? `<button type="button" class="btn small secondary" data-ro="ok" onclick="Alpha.pickAgain()">← CAMBIAR DE MUEBLE</button>` : '');
     if (area.innerHTML.trim() && !area.querySelector('.alpha-step3btn')) {
-      const fr = area.querySelector('.alpha-zhold') || area.querySelector('.alpha-listonly');
+      const fr = area.querySelector('.alpha-fullbar') || area.querySelector('.alpha-zhold') || area.querySelector('.alpha-listonly');
       if (fr) fr.insertAdjacentHTML('afterend', `<button type="button" class="btn alpha-step3btn" data-ro="ok" onclick="Alpha.toStep3()">LISTO, REVISAR Y TERMINAR ›</button>`);
     }
     if (st.step3 && area.innerHTML.trim() && !area.querySelector('.alpha-step3note')) {
@@ -3125,13 +3232,13 @@ const Alpha = (function () {
     if (!v) return toast('ESCRIBE EL NOMBRE DE LA FALLA.');
     if (v === C.SIN_SURTIR) return toast('"SIN SURTIR" YA ES AUTOMÁTICA.');
     const l = readFaultList(); if (l.includes(v)) return toast('ESA FALLA YA EXISTE.');
-    putSettings({ faults: l.concat([v]) }); toast('FALLA AGREGADA: ' + v);
+    putSettings({ faults: l.concat([v]), faultsV162: true }); toast('FALLA AGREGADA: ' + v);
   }
-  function faultListDel(i) { const l = readFaultList(); const x = l.splice(i, 1)[0]; putSettings({ faults: l }); toast('FALLA QUITADA: ' + x); }
+  function faultListDel(i) { const l = readFaultList(); const x = l.splice(i, 1)[0]; putSettings({ faults: l, faultsV162: true }); toast('FALLA QUITADA: ' + x); }
   function saveEvCfg() {
     if (!isAdm()) return;
     const v = id => Number(document.getElementById(id).value);
-    const n = { warnDays: v('cfgWarn'), staleDays: v('cfgStale'), surtidoDays: v('cfgSurt'), faults: readFaultList() };
+    const n = { warnDays: v('cfgWarn'), staleDays: v('cfgStale'), surtidoDays: v('cfgSurt'), faults: readFaultList(), faultsV162: true };
     if ([n.warnDays, n.staleDays, n.surtidoDays].some(x => !Number.isFinite(x) || x < 0)) return toast('REVISA LOS NÚMEROS.');
     if (n.warnDays > n.staleDays) return toast('"VERDE HASTA" NO PUEDE SER MAYOR QUE "ATRASADO DESPUÉS DE".');
     if (!n.faults.length) return toast('DEJA AL MENOS UNA FALLA EN LA LISTA.');
@@ -3813,6 +3920,7 @@ const Alpha = (function () {
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs,
+    fillAll, goNext, stopNext, _posGoal: posGoal, _nextMueble: nextFor,
     guideNext, guideDone, guideShow, guideResetAsk, guideReset, helpOpen, pickAgain, toStep3, grpOpen, backupNow, _G: G, _guideCheck: guideCheck, _home: homeHtml
   };
 })();
