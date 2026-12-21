@@ -404,3 +404,9 @@ h3.alpha-fold-head,.alpha-fold-head h3{margin-top:0}
 .login-wall{z-index:2}
 .alpha-music{position:fixed;left:14px;bottom:14px;z-index:30;width:46px;height:46px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 10px #0004;font-size:22px;cursor:pointer}
 @media (prefers-reduced-motion: reduce){.alpha-band .bulb,.alpha-acc-valentin{animation:none}}
+
+/* ===== ALPHA 1.5 · piñas ===== */
+.alpha-ficha-pina{display:flex;gap:12px;align-items:flex-start;margin:10px 0;padding:10px;border:1px solid #eee;border-radius:12px;background:#fffdf7}
+.alpha-ficha-pina img{width:110px;border-radius:8px;border:1px solid #ddd}
+.alpha-listonly{margin-top:8px}
+.alpha-reset{margin:12px 0;padding:12px;border:2px solid #b5121b;border-radius:12px;background:#fff5f5;font-size:12px}

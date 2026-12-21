@@ -894,7 +894,8 @@ function drawCount(id) {
 
   const body = `
     <div class="notice">TOCA CADA MARCADOR PARA SUMAR UNA PIEZA O AJUSTA CON + / − Y CAPTURA MANUAL EN LA TABLA.</div>
-    <div class="layout-frame">
+    ${layout.listOnly ? '<div class="notice alpha-listonly">MUEBLE DE LISTA: TODAVÍA NO TIENE POSICIONES. CUENTA EN LA TABLA DE ABAJO.</div>' : ''}
+    <div class="layout-frame${layout.listOnly ? ' hide' : ''}"${layout.layoutRatio ? ` style="aspect-ratio:1/${layout.layoutRatio};max-width:min(100%,calc(74vh / ${layout.layoutRatio}))"` : ''}>
       <div class="layout-stage" style="transform:translate(${panX}%,${panY}%) scale(${zoom});--inv:${1 / zoom}">
       <div class="layout-media-layer">
         ${layout.image ? `<img src="${esc(Sync.imgSrc(layout.image))}" alt="${esc(layout.name)}">` : ''}
@@ -904,7 +905,7 @@ function drawCount(id) {
           const e = c.entries[p.pos];
           const x = Number.isFinite(Number(p.x)) ? p.x : (((i % 3) + 0.5) / 3) * 100;
           const y = Number.isFinite(Number(p.y)) ? p.y : (((Math.floor(i / 3) + 0.5) / Math.max(1, Math.ceil(layout.items.length / 3))) * 100);
-          return `<button type="button" class="layout-auto-pin${window.Alpha && Alpha.hasFault(layout.id, p.pos) ? ' alpha-fault' : ''}" style="left:${x}%;top:${y}%" title="POS. ${p.pos} · ${esc(up(p.sku))} · ${esc(up(p.name))}" onclick="incrementCustom(${id},${p.pos})"><small>#${p.pos}</small>${e?.qty ?? 0}</button>`;
+          return `<button type="button" class="layout-auto-pin${window.Alpha && Alpha.hasFault(layout.id, p.pos) ? ' alpha-fault' : ''}" style="left:${x}%;top:${y}%" title="POS. ${p.pos} · ${esc(up(p.sku))} · ${esc(up(p.name))}" onclick="incrementCustom(${id},${p.pos})"><small>#${esc(String(p.label ? p.label.replace(/^ARRIBA/, 'A').replace(/^CARA /, 'C') : p.pos))}</small>${e?.qty ?? 0}</button>`;
         }).join('')}
       </div>
       </div>
@@ -919,7 +920,7 @@ function drawCount(id) {
           const goal = prod?.goal ?? 0;
           const wh = prod?.warehouse ?? 0;
           return `<tr>
-            <td>${p.pos}</td>
+            <td>${esc(String(p.label || p.pos))}</td>
             <td>${esc(up(p.side || layout.type || 'GENERAL'))}</td>
             <td>${esc(up(p.sku))}</td>
             <td>${esc(up(p.name || prod?.name || ''))}</td>
@@ -2010,15 +2011,17 @@ function admin() {
       <div class="sub">COLUMNAS SOPORTADAS: <strong>SKU</strong>, <strong>DESCRIPCIÓN</strong>, <strong>DEPARTAMENTO</strong>, <strong>LOTE</strong>, <strong>META</strong>, <strong>MÍNIMO</strong>, <strong>MÁXIMO</strong>, <strong>PISO</strong>, <strong>BODEGA</strong>. OPCIONALES PARA ARMAR MUEBLES: <strong>MUEBLE</strong>, <strong>POSICION</strong>, <strong>RESPONSABLE</strong> (USUARIO DEL EMPLEADO).</div>
       <div class="actions" style="margin-top:10px">
         <input id="catalogImportFile" type="file" accept=".xlsx,.xls,.csv,.txt" onchange="previewCatalogImport()">
+        ${window.Alpha ? `<div class="actions"><button type="button" class="btn secondary small" onclick="Alpha.exportCatalog()">⬇ EXPORTAR CATÁLOGO (UNA FILA POR ARTÍCULO)</button></div>` : ''}
         <select id="importDuplicateMode" style="padding:8px;border:1px solid #d7e1da;border-radius:8px">
           <option value="update">DUPLICADOS: ACTUALIZAR DATOS EXISTENTES</option>
           <option value="skip">DUPLICADOS: OMITIR SKUS YA EXISTENTES</option>
         </select>
-        ${importPreviewRows.length ? `<button type="button" class="btn" onclick="confirmCatalogImport()">CONFIRMAR IMPORTACIÓN (${importPreviewRows.length} FILAS)</button>` : ''}
+        ${importPreviewRows.length ? `<button type="button" class="btn" onclick="confirmCatalogImport()">CONFIRMAR IMPORTACIÓN (${new Set(importPreviewRows.map(r => r.sku)).size} ARTÍCULOS)</button>` : ''}
       </div>
-      ${importPreviewRows.length ? `<div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>ESTADO</th><th>SKU</th><th>DESCRIPCIÓN</th><th>DEPTO.</th><th>LOTE</th><th>META</th><th>PISO</th><th>BODEGA</th></tr></thead><tbody>${importPreviewRows.slice(0, 50).map(r => `<tr>
+      ${importPreviewRows.length ? '<div class="notice alpha-warn" style="margin-top:12px">LAS COLUMNAS PISO Y BODEGA DEL ARCHIVO <b>NO SE USAN</b>: LAS EXISTENCIAS SOLO CAMBIAN CON MOVIMIENTOS Y CONTEOS.</div>' : ''}
+      ${importPreviewRows.length ? `<div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>ESTADO</th><th>SKU</th><th>DESCRIPCIÓN</th><th>DEPTO.</th><th>LOTE</th><th>META</th><th>MÍN.</th><th>MÁX.</th></tr></thead><tbody>${importPreviewRows.slice(0, 50).map(r => `<tr>
         <td><span class="pill ${r.exists ? 'yellow' : 'green'}">${r.exists ? 'EXISTENTE' : 'NUEVO'}</span></td>
-        <td>${esc(r.sku)}</td><td>${esc(r.name)}</td><td>${esc(r.dept)}</td><td>${esc(r.lot)}</td><td>${r.goal}</td><td>${r.floor}</td><td>${r.warehouse}</td>
+        <td>${esc(r.sku)}</td><td>${esc(r.name)}</td><td>${esc(r.dept)}</td><td>${esc(r.lot)}</td><td>${r.goal}</td><td>${r.min ?? r.goal}</td><td>${r.max ?? r.goal}</td>
       </tr>`).join('')}</tbody></table></div>` : ''}
     </div>
 
@@ -2115,14 +2118,14 @@ function admin() {
         <button type="button" class="btn danger small" onclick="removeLayoutPosition(editorState.selectedPos)">QUITAR POSICIÓN #${editorState.selectedPos}</button>
         <span class="muted">${activeEditorLayout.items.length} POSICIONES${activeEditorLayout.type === 'circular_3x6' ? ' (MÁXIMO 18)' : ''}</span>
       </div>
-      <div class="layout-frame" id="editorCanvasFrame" onclick="handleEditorCanvasClick(event)">
+      <div class="layout-frame" id="editorCanvasFrame"${activeEditorLayout && activeEditorLayout.layoutRatio ? ` style="aspect-ratio:1/${activeEditorLayout.layoutRatio};max-width:min(100%,calc(74vh / ${activeEditorLayout.layoutRatio}))"` : ''} onclick="handleEditorCanvasClick(event)">
         <div class="layout-stage" id="editorStage" style="transform:translate(${c.panX}%,${c.panY}%) scale(${c.zoom});--inv:${1 / (Number(c.zoom) || 1)}">
         <div class="layout-media-layer">
           ${editorState.draftImage ? `<img src="${esc(Sync.imgSrc(editorState.draftImage))}" alt="HOJA LAYOUT">` : ''}
         </div>
         <div class="editor-crop-box" style="left:${c.left}%;top:${c.top}%;width:${Math.max(5, c.right - c.left)}%;height:${Math.max(5, c.bottom - c.top)}%"></div>
         <div class="layout-pins-layer">
-          ${activeEditorLayout.items.map(it => `<button type="button" class="layout-auto-pin ${it.pos === editorState.selectedPos ? 'selected' : ''}" style="left:${it.x}%;top:${it.y}%" title="POS. ${it.pos} · ${esc(up(it.sku))} · ${esc(up(it.name))}" onpointerdown="startPinDrag(event,${it.pos})">${it.pos}</button>`).join('')}
+          ${activeEditorLayout.items.map(it => `<button type="button" class="layout-auto-pin ${it.pos === editorState.selectedPos ? 'selected' : ''}" style="left:${it.x}%;top:${it.y}%" title="POS. ${it.pos} · ${esc(up(it.sku))} · ${esc(up(it.name))}" onpointerdown="startPinDrag(event,${it.pos})">${esc(String(it.label ? it.label.replace(/^ARRIBA/, 'A').replace(/^CARA /, 'C') : it.pos))}</button>`).join('')}
         </div>
         </div>
       </div>
@@ -2193,7 +2196,7 @@ function admin() {
         <div class="field" style="margin:0"><label>2. LOTE</label><select onchange="setCatalogFilter('lot',this.value)"><option value="">TODOS LOS LOTES</option>${catalogLots.map(l => `<option value="${esc(l.name)}" ${catalogFilters.lot === l.name ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
         <div class="field" style="margin:0"><label>3. BUSCAR ARTÍCULO / SKU</label><input type="text" value="${esc(catalogFilters.search)}" placeholder="NOMBRE O CÓDIGO SKU..." oninput="setCatalogFilter('search',this.value)"></div>
       </div>
-      <div class="tablewrap"><table><thead><tr><th>DEPARTAMENTO</th><th>LOTE</th><th>ARTÍCULO / DESCRIPCIÓN</th><th>SKU</th><th>META (SEMBRADO)</th><th>MÍN.</th><th>MÁX.</th><th>ACCIÓN</th></tr></thead><tbody>${filteredCatalog.length ? filteredCatalog.map(p => `<tr><td>${esc(p.dept)}</td><td>${esc(p.lot)}</td><td>${esc(p.name)}</td><td>${esc(p.sku)}</td><td><input type="number" min="0" value="${p.goal}" ${isAdmin() ? '' : 'disabled'} style="width:65px;padding:5px" onchange="setGoal('${esc(p.sku)}',this.value)"></td><td><input type="number" min="0" value="${minOf(p)}" ${isAdmin() ? '' : 'disabled'} style="width:60px;padding:5px" onchange="setMinMax('${esc(p.sku)}','min',this.value)"></td><td><input type="number" min="0" value="${maxOf(p)}" ${isAdmin() ? '' : 'disabled'} style="width:60px;padding:5px" onchange="setMinMax('${esc(p.sku)}','max',this.value)"></td><td><div class="actions">${p.active ? `<button type="button" class="btn small danger" onclick="deactivate('${esc(p.sku)}')">DAR DE BAJA</button>` : `<button type="button" class="btn small secondary" onclick="activate('${esc(p.sku)}')">REACTIVAR</button>`}<button type="button" class="btn small danger" onclick="deleteProduct('${esc(p.sku)}')">ELIMINAR</button></div></td></tr>`).join('') : '<tr><td colspan="8"><div class="empty">NO HAY ARTÍCULOS QUE COINCIDAN CON EL FILTRO.</div></td></tr>'}</tbody></table></div>
+      <div class="tablewrap"><table><thead><tr><th>DEPARTAMENTO</th><th>LOTE</th><th>ARTÍCULO / DESCRIPCIÓN</th><th>SKU</th><th>MUEBLES${window.Alpha ? `<br><small>${new Set(db.products.map(p => String(p.sku).replace(/\s+/g, '').replace(/^0+/, ''))).size} ARTÍCULOS · ${Alpha.locCount()} UBICACIONES</small>` : ''}</th><th>META (SEMBRADO)</th><th>MÍN.</th><th>MÁX.</th><th>ACCIÓN</th></tr></thead><tbody>${filteredCatalog.length ? filteredCatalog.map(p => `<tr><td>${esc(p.dept)}</td><td>${esc(p.lot)}</td><td>${esc(p.name)}</td><td>${esc(p.sku)}</td><td>${window.Alpha ? Alpha.whereSku(p.sku) : ''}</td><td><input type="number" min="0" value="${p.goal}" ${isAdmin() ? '' : 'disabled'} style="width:65px;padding:5px" onchange="setGoal('${esc(p.sku)}',this.value)"></td><td><input type="number" min="0" value="${minOf(p)}" ${isAdmin() ? '' : 'disabled'} style="width:60px;padding:5px" onchange="setMinMax('${esc(p.sku)}','min',this.value)"></td><td><input type="number" min="0" value="${maxOf(p)}" ${isAdmin() ? '' : 'disabled'} style="width:60px;padding:5px" onchange="setMinMax('${esc(p.sku)}','max',this.value)"></td><td><div class="actions">${p.active ? `<button type="button" class="btn small danger" onclick="deactivate('${esc(p.sku)}')">DAR DE BAJA</button>` : `<button type="button" class="btn small secondary" onclick="activate('${esc(p.sku)}')">REACTIVAR</button>`}<button type="button" class="btn small danger" onclick="deleteProduct('${esc(p.sku)}')">ELIMINAR</button></div></td></tr>`).join('') : '<tr><td colspan="8"><div class="empty">NO HAY ARTÍCULOS QUE COINCIDAN CON EL FILTRO.</div></td></tr>'}</tbody></table></div>
     </div>`;
 }
 
@@ -2278,7 +2281,7 @@ async function previewCatalogImport() {
     return { sku, name, dept, lot, goal, min, max, floor, warehouse, exists: existingSkus.has(sku) };
   }).filter(Boolean).sort((a, b) => cmpAlpha(a.dept, b.dept) || cmpAlpha(a.lot, b.lot) || cmpAlpha(a.name, b.name));
 
-  render(); toast(`VISTA PREVIA LISTA: ${importPreviewRows.length} REGISTROS ANALIZADOS.`);
+  render(); toast(`VISTA PREVIA LISTA: ${new Set(importPreviewRows.map(r => r.sku)).size} ARTÍCULOS (SKU ÚNICOS) EN ${importPreviewRows.length} FILAS.`);
 }
 
 function confirmCatalogImport() {
@@ -2297,11 +2300,10 @@ function confirmCatalogImport() {
       if (mode === 'skip') { skipped++; return; }
       existing.name = item.name; existing.dept = item.dept; existing.lot = item.lot; existing.goal = item.goal;
       existing.min = item.min ?? item.goal; existing.max = item.max ?? item.goal;
-      if (item.floor > 0) existing.floor = item.floor;
-      if (item.warehouse > 0) existing.warehouse = item.warehouse;
+      // [ALPHA 1.5] PISO y BODEGA del archivo NO se usan: las existencias solo cambian con movimientos y conteos
       existing.active = true; updated++;
     } else {
-      db.products.push({ sku: item.sku, name: item.name, dept: item.dept, lot: item.lot, goal: item.goal, min: item.min ?? item.goal, max: item.max ?? item.goal, active: true, floor: item.floor, warehouse: item.warehouse });
+      db.products.push({ sku: item.sku, name: item.name, dept: item.dept, lot: item.lot, goal: item.goal, min: item.min ?? item.goal, max: item.max ?? item.goal, active: true, floor: 0, warehouse: 0 });
       added++;
     }
   });

@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.4.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.5 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -348,7 +348,7 @@ const AlphaCore = (function () {
   /* ------------------------------ ceros iniciales (ALPHA 1.2) ------------------------------ */
   // Excel guarda como número los códigos que solo tienen dígitos y les quita el 0 inicial
   // (0111000054064 → 111000054064). Se comparan los códigos sin ceros a la izquierda.
-  const zeroKey = s => U(s).replace(/^0+/, '');
+  const zeroKey = s => U(s).replace(/\s+/g, '').replace(/^0+/, '');   // para COMPARAR: sin espacios, mayúsculas, sin 0 a la izquierda
   function skuIndex(products) {
     const exact = {}, z = {};
     (products || []).forEach(p => {
@@ -387,7 +387,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.4.2';
+  const LABEL = 'ALPHA 1.5';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -532,8 +532,9 @@ const Alpha = (function () {
       <div class="formrow">
         <div class="field"><label>RESPONSABLE</label>${ownerSel}</div>
         <div class="field"><label>ÚLTIMO CONTEO</label><div>${pill(lvl, daysText(d))}</div></div>
-        <div class="field"><label>POSICIONES</label><div><strong>${m.items.length}</strong></div></div>
+        <div class="field"><label>POSICIONES</label><div><strong>${m.items.length}</strong>${(findLayout(m.id) || {}).layout && findLayout(m.id).layout.listOnly ? ' <span class="pill yellow">DE LISTA</span>' : ''}</div></div>
       </div>
+      ${(() => { const L = (findLayout(m.id) || {}).layout || {}; return L.pdfVersion || L.pina ? `<div class="alpha-ficha-pina">${L.image ? `<img src="${esc(Sync.imgSrc(L.image))}" alt="LAYOUT">` : ''}<div><div class="field"><label>VERSIÓN DEL PDF</label><div>${esc(L.pdfVersion || '—')}</div></div><div class="field"><label>PIÑA EN LA SUCURSAL</label><div>${esc(L.pina || '—')}</div></div></div></div>` : ''; })()}
       <div class="actions"><button type="button" class="btn" onclick="Alpha.countMueble('${esc(m.id)}')">CONTAR</button>
         <button type="button" class="btn secondary" onclick="Alpha.openBring('${esc(m.id)}')">BAJAR MERCANCÍA (${rows.length})</button>
         <button type="button" class="btn secondary" onclick="Alpha.printQr('${esc(m.id)}')">IMPRIMIR QR</button>
@@ -1792,6 +1793,12 @@ const Alpha = (function () {
     const _prevCat = previewCatalogImport;
     previewCatalogImport = async function () {
       await _prevCat();
+      (importPreviewRows || []).forEach(it => { it.sku = up(it.sku).replace(/\s+/g, ''); });   // [ALPHA 1.5] el SKU se guarda completo, sin espacios
+      { // [ALPHA 1.5] una fila por artículo: si viene en varias piñas, la META se suma (min/max/nombre se toman una vez)
+        const seen = {}, out = [];
+        (importPreviewRows || []).forEach(it => { const k = C.zeroKey(it.sku); if (seen[k]) { seen[k].goal += Number(it.goal || 0); seen[k].rows = (seen[k].rows || 1) + 1; } else { seen[k] = it; out.push(it); } });
+        importPreviewRows = out;
+      }
       const idx = C.skuIndex(db.products);
       let fixed = 0;
       (importPreviewRows || []).forEach(it => {
@@ -1807,6 +1814,7 @@ const Alpha = (function () {
       st.mplan = null;
 
       const file = document.getElementById('catalogImportFile')?.files?.[0];   // se toma ANTES de redibujar
+      st.importFile = file || null;
       await _prevCat121();
       // [ALPHA 1.3.2] un "código" sin números (ej. DESCRIPCIÓN, fila de títulos) no se importa
       const bad = (importPreviewRows || []).filter(it => !/\d/.test(String(it.sku || '')));
@@ -2958,6 +2966,93 @@ const Alpha = (function () {
     return up(n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2010-\u2015\u2212-]/g, '-')
       .replace(/\s*([-\/+])\s*/g, ' $1 ').replace(/\s+/g, ' ').trim();
   }
+  /* ---------- ALPHA 1.5 · posiciones con texto (Cara 1: 4, E1-C3, Arriba-C2, 2, 17, rangos) ---------- */
+  /** Devuelve la lista de posiciones de una celda. Números: [2, 17]. Texto: ['E1-C3'], ['CARA 2-4', 'CARA 2-5', …]. */
+  function parsePositions(raw) {
+    const t = String(raw == null ? '' : raw).trim();
+    if (!t) return [];
+    if (/^SIN POSICI/i.test(t)) return [];
+    if (/^\d+(\s*,\s*\d+)*$/.test(t)) return t.split(/\s*,\s*/).map(Number);
+    const out = [];
+    t.split(/\s*[\/,]\s*/).forEach(part => {
+      const c2 = part.match(/^cara\s*(\d+)\s*-\s*(\d+)$/i);
+      if (c2) { out.push(`CARA ${c2[1]}-${c2[2]}`); return; }
+      if (/^\d+$/.test(part)) { out.push(part); return; }
+      const c = part.match(/^cara\s*(\d+)\s*:\s*(\d+)(?:\s*-\s*(\d+))?$/i);
+      if (c) { const a = Number(c[2]), b = Number(c[3] || c[2]); for (let n = Math.min(a, b); n <= Math.max(a, b); n++) out.push(`CARA ${c[1]}-${n}`); return; }
+      const r = part.replace(/\s+/g, '').toUpperCase();
+      if (r) out.push(r);
+    });
+    return out;
+  }
+  /** [ALPHA 1.5] en qué muebles está cada artículo (compara sin 0 a la izquierda). */
+  function whereMap() {
+    const key = (db.lots || []).length + ':' + (st.saveTick || 0);
+    if (st._where && st._whereKey === key && Date.now() - st._whereAt < 1500) return st._where;
+    const m = {};
+    allMuebles().forEach(mu => [...new Set((mu.items || []).map(i => C.zeroKey(i.sku)))].forEach(k => { (m[k] = m[k] || []).push(mu.name); }));
+    st._where = m; st._whereKey = key; st._whereAt = Date.now();
+    return m;
+  }
+  function whereSku(sku) {
+    const l = whereMap()[C.zeroKey(sku)] || [];
+    return l.length ? `<small><b>EN ${l.length} MUEBLE${l.length > 1 ? 'S' : ''}:</b> ${esc(l.join(', '))}</small>` : '<small class="muted">SIN MUEBLE</small>';
+  }
+  function locCount() { return Object.values(whereMap()).reduce((a, l) => a + l.length, 0); }
+  /** [ALPHA 1.5] EXPORTAR CATÁLOGO: una fila por SKU (mismas columnas que tu Excel). */
+  function exportCatalog() {
+    const by = {};
+    const users = {};
+    (db.users || []).forEach(u => { users[u.id] = up(u.fullName || u.username); });
+    allMuebles().forEach(mu => {
+      const f = findLayout(mu.id), ly = f ? f.layout : {};
+      const per = {};
+      (mu.items || []).forEach(it => { const k = C.zeroKey(it.sku); if (!k || String(it.sku).startsWith('PENDIENTE-')) return; (per[k] = per[k] || []).push(String(posLabel(it))); });
+      Object.keys(per).forEach(k => {
+        const x = by[k] = by[k] || { muebles: [], pos: [], resp: [] };
+        x.muebles.push(mu.name);
+        x.pos.push(`${mu.name}: ${ly.listOnly && per[k].every(l => /^\d+$/.test(l)) ? 'SIN POSICIÓN' : per[k].join(', ')}`);
+        const r = mu.ownerName || users[mu.owner] || '';
+        if (r && !x.resp.includes(r)) x.resp.push(r);
+      });
+    });
+    const prods = (db.products || []).slice().sort((a, b) => cmpAlpha(a.dept, b.dept) || cmpAlpha(a.lot, b.lot) || cmpAlpha(a.name, b.name));
+    const seen = new Set();
+    const aoa = [['SKU', 'DESCRIPCIÓN', 'Departamento', 'Lote', 'Meta', 'Minimo', 'Maximo', 'Piso', 'Bodega', 'Mueble', 'Posicion', 'Responsable']];
+    prods.forEach(p => {
+      const k = C.zeroKey(p.sku);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      const x = by[k] || { muebles: [], pos: [], resp: [] };
+      const ord = x.muebles.map((m, i) => i).sort((a, b) => natural(x.muebles[a], x.muebles[b]));
+      x.muebles = ord.map(i => x.muebles[i]); x.pos = ord.map(i => x.pos[i]);
+      aoa.push([String(p.sku), p.name, p.dept, p.lot, Number(p.goal || 0), minOf(p), maxOf(p), Number(p.floor || 0), Number(p.warehouse || 0), x.muebles.join(', '), x.pos.join(' / '), x.resp.join(', ')]);
+    });
+    st.lastExport = aoa;
+    if (window.XLSX && XLSX.utils && XLSX.utils.aoa_to_sheet) {
+      const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa);
+      Object.keys(ws).forEach(c => { if (/^A\d+$/.test(c) && c !== 'A1' && ws[c]) { ws[c].t = 's'; ws[c].z = '@'; } });   // SKU como TEXTO (conserva el 0)
+      XLSX.utils.book_append_sheet(wb, ws, 'CATALOGO');
+      XLSX.writeFile(wb, `CATALOGO_SUC301_${C.ymd(new Date())}.xlsx`);
+    } else download(`CATALOGO_SUC301_${C.ymd(new Date())}.csv`, csv(aoa));
+    toast(`CATÁLOGO EXPORTADO: ${aoa.length - 1} ARTÍCULOS (UNA FILA POR SKU) · ${locCount()} UBICACIONES JUNTAS EN SU FILA.`);
+  }
+  function posLabel(it) { return it && it.label ? it.label : (it ? it.pos : ''); }
+  function labelOrder(a, b) {
+    const k = s => { const m = String(s).match(/^(ARRIBA(\d?)|E(\d+)|CARA (\d+))-?C?(\d+)$/); if (!m) return [9, 0, 0, s]; if (m[2] !== undefined && m[1].startsWith('ARRIBA')) return [0, Number(m[2] || 0), Number(m[5]), s]; if (m[3]) return [1, Number(m[3]), Number(m[5]), s]; return [2, Number(m[4]), Number(m[5]), s]; };
+    const x = k(a), y = k(b);
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return String(x[3]).localeCompare(String(y[3]));
+  }
+  let PINAS = null;
+  async function loadPinas() {
+    if (PINAS) return PINAS;
+    try { const r = await fetch(tutBase() + 'layouts/pinas.json', { cache: 'no-cache' }); PINAS = r.ok ? await r.json() : { muebles: {} }; } catch (e) { PINAS = { muebles: {} }; }
+    PINAS.byKey = {};
+    Object.keys(PINAS.muebles || {}).forEach(n => { PINAS.byKey[muebleKey(n)] = Object.assign({ name: n }, PINAS.muebles[n]); });
+    return PINAS;
+  }
+  function pinaUrl(file) { try { return new URL('layouts/' + file, tutBase() || location.href).href; } catch (e) { return 'layouts/' + file; } }
   function templateSize(type) { try { return type === 'custom' ? Infinity : buildTemplateItems(type, []).length; } catch (e) { return Infinity; } }
   /** Lee MUEBLE / POSICION / RESPONSABLE del mismo archivo del catálogo y arma el plan (no cambia nada). */
   async function buildMueblePlan(file) {
@@ -2970,27 +3065,67 @@ const Alpha = (function () {
     if (iM < 0 || iS < 0) return null;
     const iP = h.findIndex(x => ['posicion', 'pos', '#'].includes(x));
     const iR = h.findIndex(x => ['responsable', 'encargado'].includes(x));
+    const iG = h.findIndex(x => ['meta', 'sembrado', 'objetivo'].includes(x));
     const bySrc = {};
-    importPreviewRows.forEach(it => { bySrc[up(it.corrected || it.sku)] = it; bySrc[up(it.sku)] = bySrc[up(it.sku)] || it; });
+    importPreviewRows.forEach(it => { bySrc[C.zeroKey(it.corrected || it.sku)] = bySrc[C.zeroKey(it.corrected || it.sku)] || it; bySrc[C.zeroKey(it.sku)] = bySrc[C.zeroKey(it.sku)] || it; });
     const groups = {}, order = [];
-    rows.slice(1).forEach((r, i) => {
-      const name = up(r[iM]), raw = up(r[iS]);
+    // [ALPHA 1.5] una fila puede traer varios muebles ("BOMBAY 1, BOMBAY 2" con "BOMBAY 1: 7 / BOMBAY 2: 7"), como la lista que exporta la app
+    const expand = r => {
+      const names = String(r[iM] == null ? '' : r[iM]).split(/\s*,\s*/).map(up).filter(Boolean);
+      const pr = iP >= 0 ? String(r[iP] == null ? '' : r[iP]).trim() : '';
+      if (names.length <= 1 && !(names[0] && up(pr).startsWith(names[0] + ':'))) return names.map(n => [n, pr, true]);
+      const map = {}; let cur = null;
+      pr.split(/\s*\/\s*/).forEach(seg => {
+        const m = names.find(n => up(seg).startsWith(n + ':'));
+        if (m) { cur = m; seg = seg.slice(m.length + 1).trim(); }
+        if (cur && seg) (map[cur] = map[cur] || []).push(seg);
+      });
+      return names.map(n => [n, (map[n] || []).join(' / '), names.length === 1]);
+    };
+    rows.slice(1).forEach((r, i) => expand(r).forEach(([name, posRaw0, single]) => {
+      const raw = up(r[iS]).replace(/\s+/g, '');
       if (!name || !raw) return;
-      const it = bySrc[raw];
+      const it = bySrc[C.zeroKey(raw)];
       if (!it) return;
       const key = up(it.dept) + '|' + muebleKey(name);
       let g = groups[key];
       if (!g) { g = groups[key] = { name, dept: up(it.dept), rows: [], respRaw: '', resp: '', respName: '', problems: [] }; order.push(g); }
-      const posRaw = iP >= 0 ? String(r[iP] == null ? '' : r[iP]).trim() : '';
-      g.rows.push({ line: i + 2, sku: it.sku, name: it.name, lot: up(it.lot), pos: posRaw === '' ? null : Number(posRaw), posRaw });
+      const posRaw = posRaw0;
+      const ps = parsePositions(posRaw);
+      const goalV = iG >= 0 && single && r[iG] !== '' && Number.isFinite(Number(r[iG])) ? Math.max(0, Math.round(Number(r[iG]))) : null;
+      if (goalV !== null) (g.goals = g.goals || {})[it.sku] = goalV;
+      const dk = C.zeroKey(it.sku);
+      g.seenRows = g.seenRows || {};
+      if (g.seenRows[dk]) { g.problems.push(`FILA ${i + 2}: ${it.sku} YA VIENE EN ESTE MUEBLE (FILA ${g.seenRows[dk]}): ESTA FILA NO SE IMPORTA.`); return; }
+      g.seenRows[dk] = i + 2;
+      if (!ps.length) g.rows.push({ line: i + 2, sku: it.sku, name: it.name, lot: up(it.lot), pos: null, posRaw, blank: true });
+      else ps.forEach(pv => g.rows.push({ line: i + 2, sku: it.sku, name: it.name, lot: up(it.lot), pos: typeof pv === 'number' ? pv : null, label: typeof pv === 'number' ? '' : pv, posRaw }));
       const rv = iR >= 0 ? up(r[iR]) : '';
-      if (rv && !g.respRaw) g.respRaw = rv;
-    });
+      if (rv && !g.respRaw && !rv.includes(',')) g.respRaw = rv;
+    }));
     const all = allMuebles();
+    const pinas = await loadPinas();
     order.forEach(g => {
+      g.listOnly = g.rows.every(x => x.blank);
+      g.existing0 = all.find(m => m.dept === g.dept && muebleKey(m.name) === muebleKey(g.name)) || null;
+      if (g.listOnly && g.existing0) {   // mueble de lista que ya existe: cada artículo conserva su número (no se mueven los conteos)
+        const old = {}; (g.existing0.items || []).forEach(it => { old[C.zeroKey(it.sku)] = Number(it.pos); });
+        const used0 = new Set();
+        g.rows.forEach(x => { const o = old[C.zeroKey(x.sku)]; if (o && !used0.has(o)) { x.pos = o; used0.add(o); x.blank = false; x.keep = true; } });
+        g.rows.forEach(x => { if (x.keep) x.blank = true; });
+      }
+      g.textual = g.rows.some(x => x.label);
+      g.pina = pinas.byKey[muebleKey(g.name)] || null;
+      if (g.pina && g.pina.kind === 'contact') g.listOnly = true;
+      if (g.textual) {   // posiciones con texto: se numeran por dentro (1, 2, 3…) en orden y se guarda la etiqueta
+        const seenL = {};
+        g.rows.forEach(x => { if (x.label && seenL[x.label]) g.problems.push(`FILA ${x.line}: LA POSICIÓN ${x.label} ESTÁ REPETIDA.`); if (x.label) seenL[x.label] = 1; });
+        g.rows.sort((a, b) => (a.blank ? 1 : 0) - (b.blank ? 1 : 0) || labelOrder(a.label || '', b.label || ''));
+        g.rows.forEach((x, k) => { x.pos = k + 1; });
+      }
       const used = new Set();
       g.rows.forEach(x => {
-        if (x.pos === null) return;
+        if (x.pos === null || g.textual) { if (g.textual) used.add(x.pos); return; }
         if (!Number.isInteger(x.pos) || x.pos < 1) { g.problems.push(`FILA ${x.line}: POSICIÓN "${x.posRaw}" NO VÁLIDA, SE ACOMODA EN LA SIGUIENTE LIBRE.`); x.pos = null; }
         else if (used.has(x.pos)) { g.problems.push(`FILA ${x.line}: LA POSICIÓN ${x.pos} ESTÁ REPETIDA, SE ACOMODA EN LA SIGUIENTE LIBRE.`); x.pos = null; }
         else used.add(x.pos);
@@ -2999,12 +3134,13 @@ const Alpha = (function () {
       g.rows.forEach(x => { if (x.pos === null) { while (used.has(n)) n++; x.pos = n; used.add(n); } });
       g.rows.sort((a, b) => a.pos - b.pos);
       const seen = {};
-      g.rows.forEach(x => { if (seen[x.sku]) g.problems.push(`${x.sku} VIENE DOS VECES (POSICIONES ${seen[x.sku]} Y ${x.pos}).`); else seen[x.sku] = x.pos; });
+      g.rows.forEach(x => { if (seen[x.sku]) { if (!g.textual && !String(x.posRaw).includes(',')) g.problems.push(`${x.sku} VIENE DOS VECES (POSICIONES ${seen[x.sku]} Y ${posLabel(x)}).`); } else seen[x.sku] = posLabel(x); });
       g.lots = [...new Set(g.rows.map(x => x.lot))].sort(natural);
       g.existing = all.find(m => m.dept === g.dept && muebleKey(m.name) === muebleKey(g.name)) || null;
       if (g.existing && up(g.existing.name) !== g.name) g.asName = g.existing.name;
       g.type = 'custom';
-      if (g.existing) { const f = findLayout(g.existing.id); g.type = (f && f.layout.type) || 'custom'; }
+      if (g.existing && !g.pina && !g.textual && !g.listOnly) { const f = findLayout(g.existing.id); g.type = (f && f.layout.type) || 'custom'; }
+      if (g.existing && (db.counts || []).some(c => c.layoutId === g.existing.id && up(c.status) !== 'COMPLETADO')) g.problems.push('TIENE UN CONTEO ABIERTO: SE ACTUALIZA, PERO TERMINA ESE CONTEO PRIMERO SI PUEDES.');
       const cap = templateSize(g.type);
       if (g.rows.length > cap) g.problems.push(`EL MUEBLE ES DE ${cap} POSICIONES Y EL ARCHIVO TRAE ${g.rows.length}: LAS QUE PASEN DE ${cap} NO SE ACOMODAN. DIVÍDELO (EJ. ${g.name} 1 Y ${g.name} 2).`);
       if (g.respRaw) {
@@ -3014,7 +3150,7 @@ const Alpha = (function () {
       }
     });
     const where = {};
-    order.forEach(g => g.rows.forEach(x => { (where[x.sku] = where[x.sku] || []).push(g.name); }));
+    order.forEach(g => [...new Set(g.rows.map(x => x.sku))].forEach(sk => { (where[sk] = where[sk] || []).push(g.name); }));
     const multi = Object.keys(where).filter(k => where[k].length > 1).map(k => `${k} ESTÁ EN ${where[k].join(' Y ')}`);
     return { groups: order, multi };
   }
@@ -3023,22 +3159,94 @@ const Alpha = (function () {
     if (!p || !p.groups.length || !(importPreviewRows || []).length) return '';
     const nNew = p.groups.filter(g => !g.existing).length, nUpd = p.groups.length - nNew;
     return `<div class="alpha-mplan"><h4>MUEBLES QUE SE ARMAN CON ESTE ARCHIVO <span class="alpha-new">${LABEL}</span></h4>
-      <div class="notice">${nNew} MUEBLE(S) NUEVO(S) · ${nUpd} SE ACTUALIZA(N). SE APLICAN AL PULSAR CONFIRMAR IMPORTACIÓN.</div>
-      <div class="tablewrap"><table><thead><tr><th>ESTADO</th><th>DEPTO.</th><th>MUEBLE</th><th>POS.</th><th>LOTES QUE TRAE</th><th>RESPONSABLE</th></tr></thead><tbody>${p.groups.map(g => `<tr>
-        <td><span class="pill ${g.existing ? 'yellow' : 'green'}">${g.existing ? 'SE ACTUALIZA' : 'NUEVO'}</span></td><td>${esc(g.dept)}</td><td><strong>${esc(g.asName || g.name)}</strong>${g.asName ? `<br><small>EN EL ARCHIVO: ${esc(g.name)}</small>` : ''}</td><td>${g.rows.length}</td><td>${esc(g.lots.join(' + '))}</td>
+      <div class="notice"><b>${new Set((importPreviewRows || []).map(r => C.zeroKey(r.corrected || r.sku))).size} ARTÍCULOS</b> (SKU ÚNICOS) · <b>${p.groups.reduce((a, g) => a + new Set(g.rows.map(x => C.zeroKey(x.sku))).size, 0)} UBICACIONES</b> (ARTÍCULO + MUEBLE) · ${nNew} MUEBLE(S) NUEVO(S) · ${nUpd} SE ACTUALIZA(N). SE APLICAN AL PULSAR CONFIRMAR IMPORTACIÓN.${p.multi.length ? ` (${p.multi.length} ARTÍCULO(S) ESTÁN EN DOS MUEBLES: CUENTAN UNA SOLA VEZ.)` : ''}</div>
+      <div class="tablewrap"><table><thead><tr><th>ESTADO</th><th>DEPTO.</th><th>MUEBLE</th><th>POS.</th><th>LAYOUT</th><th>LOTES QUE TRAE</th><th>RESPONSABLE</th></tr></thead><tbody>${p.groups.map(g => `<tr>
+        <td><span class="pill ${g.existing ? 'yellow' : 'green'}">${g.existing ? 'SE ACTUALIZA' : 'NUEVO'}</span></td><td>${esc(g.dept)}</td><td><strong>${esc(g.asName || g.name)}</strong>${g.asName ? `<br><small>EN EL ARCHIVO: ${esc(g.name)}</small>` : ''}</td><td>${g.rows.length}</td><td>${g.listOnly ? '<span class="pill yellow">DE LISTA</span>' : ''}${g.pina ? `<span class="pill green">PIÑA ✔</span><br><small>${esc(g.pina.pdf || '')}</small>` : (g.listOnly ? '' : '<small>SIN IMAGEN</small>')}</td><td>${esc(g.lots.join(' + '))}</td>
         <td>${g.respName ? esc(g.respName) : (g.existing && g.existing.ownerName ? esc(g.existing.ownerName) + ' <small>(SE CONSERVA)</small>' : '—')}</td></tr>
-        ${g.problems.length ? `<tr><td></td><td colspan="5"><div class="notice alpha-warn">${g.problems.map(esc).join('<br>')}</div></td></tr>` : ''}`).join('')}</tbody></table></div>
-      ${p.multi.length ? `<details class="alpha-nolay"><summary>${p.multi.length} ARTÍCULO(S) EN MÁS DE UN MUEBLE (REVISA SI ES CORRECTO)</summary><div class="footnote">${p.multi.map(esc).join('<br>')}</div></details>` : ''}
-      <div class="muted">LOS MUEBLES NUEVOS SE CREAN COMO "PERSONALIZADO" SIN FOTO: LA FOTO Y EL ACOMODO DE LOS CÍRCULOS SE AJUSTAN DESPUÉS EN LAYOUTS. A LOS QUE YA EXISTEN SE LES CONSERVA LA FOTO, EL TIPO, LOS CONTEOS Y EL RESPONSABLE (SI LA COLUMNA VIENE VACÍA).</div></div>`;
+        ${g.problems.length ? `<tr><td></td><td colspan="6"><div class="notice alpha-warn">${g.problems.map(esc).join('<br>')}</div></td></tr>` : ''}`).join('')}</tbody></table></div>
+      ${p.multi.length ? `<details class="alpha-nolay"><summary>${p.multi.length} ARTÍCULO(S) ESTÁN EN VARIOS MUEBLES (ES NORMAL: CADA PIÑA TIENE SU UBICACIÓN; EL ARTÍCULO CUENTA UNA VEZ)</summary><div class="footnote">${p.multi.map(esc).join('<br>')}</div></details>` : ''}
+      ${isAdm() ? `<div class="alpha-reset"><b>¿EMPEZAR DESDE CERO CON ESTE ARCHIVO?</b> BORRA LOS ARTÍCULOS QUE NO VIENEN EN EL ARCHIVO, TODOS LOS MUEBLES, CONTEOS, INVENTARIOS Y FALLAS, Y LOS VUELVE A CREAR SOLO CON ESTE EXCEL. ANTES GUARDA UN RESPALDO EN TU DRIVE. SE CONSERVAN: USUARIOS, KARDEX, PISO Y BODEGA DE LOS ARTÍCULOS QUE SIGUEN, Y LOS RESPONSABLES DE CADA MUEBLE (POR NOMBRE).
+        <div class="actions"><button type="button" class="btn danger" onclick="Alpha.resetFromPlan()">REINICIAR DESDE CERO CON ESTE ARCHIVO</button></div></div>` : ''}
+      <div class="muted">CON <b>PIÑA ✔</b> EL MUEBLE QUEDA CON LA IMAGEN DEL LAYOUT Y CADA CÍRCULO EN SU LUGAR (AJUSTABLE EN LAYOUTS). LOS <b>DE LISTA</b> NO TRAEN POSICIONES: SE CUENTAN EN LA TABLA, SIN CÍRCULOS, HASTA QUE IMPORTES SUS POSICIONES. SE CONSERVAN LOS CONTEOS Y EL RESPONSABLE (SI LA COLUMNA VIENE VACÍA). PISO Y BODEGA NO SE TOCAN.</div></div>`;
+  }
+  /** [ALPHA 1.5] Reinicio desde 0 con el Excel del catálogo (respaldo en Drive primero). */
+  async function resetFromPlan() {
+    if (!isAdm()) return toast('SOLO EL ADMINISTRADOR.');
+    if (!online('REINICIAR NECESITA INTERNET (PRIMERO SE GUARDA EL RESPALDO).')) return;
+    const file = st.importFile, rows = importPreviewRows || [];
+    if (!file || !rows.length) return toast('PRIMERO ESCOGE TU EXCEL EN IMPORTAR CATÁLOGO.');
+    // en el reinicio manda el código del ARCHIVO tal cual (con su 0): si la app lo tenía sin 0, se renombra con sus piezas
+    const ren = [];
+    rows.forEach(r => { if (r.corrected && up(r.corrected) !== up(r.sku)) ren.push([up(r.sku), up(r.corrected)]); });
+    const keep = new Set(rows.map(r => up(r.corrected || r.sku)));
+    const renFrom = new Set(ren.map(x => x[0]));
+    const drop = (db.products || []).filter(p => !keep.has(up(p.sku)) && !renFrom.has(up(p.sku)));
+    const lays = allMuebles().length, nCounts = (db.counts || []).length, nInv = (db.physicalInventories || []).length;
+    const nF = Object.keys(db.evaluations || {}).filter(k => k.startsWith('F|') || k.startsWith('CL|')).length;
+    const pcs = drop.reduce((a, p) => a + Number(p.floor || 0) + Number(p.warehouse || 0), 0);
+    if (!confirm(`¿REINICIAR DESDE CERO CON ESTE ARCHIVO?\n\nARTÍCULOS EN EL ARCHIVO: ${keep.size}\nSE BORRAN ${drop.length} ARTÍCULO(S) QUE NO VIENEN${pcs ? ` (CON ${pcs} PZ, QUEDAN EN EL KARDEX)` : ''}\nSE BORRAN ${lays} MUEBLE(S) Y SE CREAN LOS DEL ARCHIVO\nSE BORRAN ${nCounts} CONTEO(S), ${nInv} INVENTARIO(S) Y ${nF} FALLA(S)/CIERRE(S) DE CHECKLIST\n\nSE CONSERVAN: USUARIOS, KARDEX, PISO Y BODEGA DE LOS ARTÍCULOS QUE SIGUEN Y LOS RESPONSABLES.\nANTES SE GUARDA UN RESPALDO EN TU DRIVE.`)) return;
+    if (up(prompt('ESCRIBE REINICIAR PARA CONFIRMAR:') || '') !== 'REINICIAR') return toast('NO SE REINICIÓ.');
+    toast('GUARDANDO RESPALDO EN DRIVE…');
+    let backup = '';
+    try { if (Sync.hasPendingWork()) await Sync.syncNow(); const r = await call('system.backup', { reason: 'ANTES DE REINICIAR DESDE CERO' }); backup = r.message || ''; }
+    catch (e) { return toast('NO SE PUDO GUARDAR EL RESPALDO: NO SE BORRÓ NADA. ' + (e.message || '')); }
+    const owners = {};
+    allMuebles().forEach(m => { if (m.owner) owners[muebleKey(m.name)] = { owner: m.owner, ownerName: m.ownerName }; });
+    const stamp = Date.now();
+    // 1) borrar
+    (db.lots || []).forEach(l => { l.layouts = []; });
+    const lotsIn = new Set(rows.map(r => up(r.dept) + '|' + up(r.lot)));
+    db.lots = (db.lots || []).filter(l => lotsIn.has(up(l.dept) + '|' + up(l.name)));
+    db.counts = []; db.physicalInventories = [];
+    Object.keys(db.evaluations || {}).forEach(k => { if (k.startsWith('F|') || k.startsWith('CL|')) delete db.evaluations[k]; });
+    drop.forEach((p, i) => {
+      const q = Number(p.floor || 0) + Number(p.warehouse || 0);
+      if (q) db.moves.push({ id: stamp + 10 + i, sku: p.sku, type: 'ELIMINADO CON EXISTENCIA', qty: -q, reason: 'REINICIO DESDE CERO', note: `PISO ${p.floor || 0} · BODEGA ${p.warehouse || 0}`, at: new Date().toISOString(), user: up(db.user) });
+    });
+    ren.forEach(([from, to], i) => {
+      const p = db.products.find(x => up(x.sku) === from);
+      if (!p || db.products.some(x => up(x.sku) === to)) return;
+      db.moves.push({ id: stamp + 5000 + i, sku: to, type: 'CÓDIGO CORREGIDO (0 INICIAL)', detail: `${from} → ${to} (REINICIO DESDE CERO)`, at: new Date().toISOString(), user: up(db.user) });
+      p.sku = to;
+    });
+    rows.forEach(r => { if (r.corrected) { r.sku = up(r.corrected); delete r.corrected; r.exists = db.products.some(x => up(x.sku) === r.sku); } });
+    db.products = (db.products || []).filter(p => keep.has(up(p.sku)));
+    selectedPhysInvId = null;
+    // 2) volver a crear con el archivo
+    st.mplan = await buildMueblePlan(file);
+    confirmCatalogImport();
+    // 3) responsables por nombre de mueble
+    let back = 0;
+    (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => { const o = owners[muebleKey(ly.name)]; if (o && !ly.owner) { ly.owner = o.owner; ly.ownerName = o.ownerName; back++; } }));
+    db.moves.push({ id: stamp + 1, type: 'REINICIO DESDE CERO', detail: `${keep.size} ARTÍCULOS · ${allMuebles().length} MUEBLES · BORRADOS ${drop.length} ARTÍCULOS, ${lays} MUEBLES VIEJOS, ${nCounts} CONTEOS, ${nInv} INVENTARIOS, ${nF} FALLAS · ${back} RESPONSABLES CONSERVADOS · ${backup}`, at: new Date().toISOString(), user: up(db.user) });
+    save(); render();
+    try { await Sync.syncNow(); } catch (e) { /* se reintenta solo */ }
+    alert(`LISTO: SE REINICIÓ DESDE CERO.\n\n${keep.size} ARTÍCULOS · ${allMuebles().length} MUEBLES · ${back} RESPONSABLES CONSERVADOS.\n${backup}\n\nEN LOS DEMÁS CELULARES: CIERRA Y VUELVE A ABRIR LA APP PARA QUE SE ACTUALICE.`);
   }
   function applyMueblePlan(plan) {
     let made = 0, changed = 0;
     const stamp = Date.now();
     plan.groups.forEach((g, gi) => {
       const raw = g.rows.map(x => ({ pos: x.pos, sku: x.sku, name: x.name }));
+      const pinned = (g.pina || g.textual || g.listOnly) ? g.rows.map((x, k) => {
+        const it = { pos: x.pos, sku: x.sku, name: x.name };
+        if (x.label) it.label = x.label;
+        const pp = g.pina && g.pina.pins && (g.pina.pins[x.label || String(x.pos)]);
+        if (pp) { it.x = pp[0]; it.y = pp[1]; }
+        else { it.x = ((k % 3) + 0.5) / 3 * 100; it.y = ((Math.floor(k / 3) + 0.5) / Math.max(1, Math.ceil(g.rows.length / 3))) * 100; }
+        it.side = x.label ? x.label.replace(/-.*$/, '') : (g.listOnly ? 'LISTA' : 'PIÑA');
+        return it;
+      }) : null;
+      const deco = ly => {
+        ly.listOnly = !!g.listOnly;
+        if (g.goals) ly.goals = Object.assign({}, g.goals);
+        if (g.pina) { const u = pinaUrl(g.pina.file); ly.image = u; ly.originalImage = u; ly.crop = { left: 0, top: 0, right: 100, bottom: 100, zoom: 1, panX: 0, panY: 0 }; ly.pdfVersion = g.pina.pdf || ''; ly.pina = g.pina.pina || ''; ly.layoutRatio = g.pina.h / g.pina.w; }
+      };
       if (g.existing) {
         const f = findLayout(g.existing.id);
         if (!f) return;
+        if (!pinned && g.goals) f.layout.goals = Object.assign({}, g.goals);
+        if (pinned) { f.layout.type = 'custom'; f.layout.items = pinned; deco(f.layout); if (g.resp) { f.layout.owner = g.resp; f.layout.ownerName = g.respName; } changed++; return; }
         const old = {};
         (f.layout.items || []).forEach(it => { old[Number(it.pos)] = it; });
         raw.forEach(x => { const o = old[x.pos]; if (o) { x.x = o.x; x.y = o.y; x.side = o.side; } });
@@ -3049,12 +3257,32 @@ const Alpha = (function () {
         const home = (db.lots || []).find(l => up(l.dept) === g.dept && up(l.name) === g.lots[0]);
         if (!home) return;
         const ly = { id: `layout-${stamp}-${gi}`, name: g.name, type: 'custom', furnitureId: `MUEBLE-${stamp}-${gi}`, originalImage: '', image: '',
-          crop: { left: 0, top: 0, right: 100, bottom: 100, zoom: 1, panX: 0, panY: 0 }, items: buildTemplateItems('custom', raw) };
+          crop: { left: 0, top: 0, right: 100, bottom: 100, zoom: 1, panX: 0, panY: 0 }, items: pinned || buildTemplateItems('custom', raw) };
+        deco(ly);
         if (g.resp) { ly.owner = g.resp; ly.ownerName = g.respName; }
         (home.layouts = home.layouts || []).push(ly);
         made++;
       }
     });
+    // META del artículo = suma de la meta de cada piña donde está (si todas sus piñas la traen)
+    const touched = new Set();
+    plan.groups.forEach(g => Object.keys(g.goals || {}).forEach(k => touched.add(C.zeroKey(k))));
+    if (touched.size) {
+      const lays = [];
+      (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => lays.push(ly)));
+      db.products.forEach(p => {
+        const zk = C.zeroKey(p.sku);
+        if (!touched.has(zk)) return;
+        let sum = 0, okAll = true, n = 0;
+        lays.forEach(ly => {
+          if (!(ly.items || []).some(it => C.zeroKey(it.sku) === zk)) return;
+          n++;
+          const gk = Object.keys(ly.goals || {}).find(k => C.zeroKey(k) === zk);
+          if (gk === undefined) okAll = false; else sum += Number(ly.goals[gk]) || 0;
+        });
+        if (n && okAll) p.goal = sum;
+      });
+    }
     db.moves.push({ id: stamp + 1, type: 'MUEBLES DESDE CATÁLOGO', detail: `NUEVOS: ${made}, ACTUALIZADOS: ${changed}`, at: new Date().toISOString(), user: up(db.user) });
     save(); render();
     toast(`CATÁLOGO IMPORTADO · MUEBLES NUEVOS: ${made}, ACTUALIZADOS: ${changed}.`);
@@ -3167,6 +3395,7 @@ const Alpha = (function () {
     saveCfg, publish, weeklyNow, wipeCatalog, findDuplicates, mergeGroup, deleteCount, deletePhys,
     fixLayoutSkus, foldAll, _buildMueblePlan: buildMueblePlan, deleteMueble, _muebleKey: muebleKey,
     faultCell, hasFault, openFault, saveFault, faultBack, nextMueble, showPhoto, photoClose, faultFromList, zeroFix, auditCatalog, finishChecklist, evaluationView, evSet, faultListAdd, faultListDel, saveEvCfg, autoCloseSurtido,
+    resetFromPlan, exportCatalog, whereSku, locCount, posLabel, _parsePositions: parsePositions, _loadPinas: loadPinas,
     themeSave, _themeNow: themeNow, _applyTheme: applyTheme, _mus: mus, musicToggle, themeFetch,
     pubOpen, pubClose, pubSet, pubLoad, pubScan, _pub: pub,
     setAttn, notiEnable, lblSet, lblSearch, lblPick, lblAll, lblPrint, tutorials, tutClose, tutMissing, _notiScan: notiScan, _attentionRows: attentionRows, _labelsHtml: labelsHtml,
