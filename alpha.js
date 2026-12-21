@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.5.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.6 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -387,7 +387,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.5.1';
+  const LABEL = 'ALPHA 1.6';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1751,7 +1751,9 @@ const Alpha = (function () {
       h = h.replace('<h3>PRODUCTOS QUE REQUIEREN ATENCIÓN</h3>', '<h3>PRODUCTOS QUE REQUIEREN ATENCIÓN' + attnCount() + '</h3>');
       h = h.replace('<button type="button" class="btn secondary" onclick="go(\'reports\')">REPORTES EXCEL / INTELISIS</button></div>', '<button type="button" class="btn secondary" onclick="go(\'reports\')">REPORTES EXCEL / INTELISIS</button><button type="button" class="btn secondary" onclick="Alpha.tutorials(0)">▶ TUTORIALES</button></div><div class="alpha-noti-dash">' + notiBlock() + '</div>');
       h += ordersCard();
-      return h;   // [ALPHA 1.3] el equipo y el puntaje viven en EVALUACIÓN
+      // [ALPHA 1.6] inicio por puesto arriba; el tablero de antes queda plegado abajo
+      h = h.replace(/^<div class="pagehead"><div><h1>[\s\S]*?<\/h1><div class="sub">[\s\S]*?<\/div><\/div><\/div>/, '');
+      return homeHead() + homeHtml() + `<div class="card alpha-fulldash"><h3>TABLERO COMPLETO</h3>${h}</div>`;   // [ALPHA 1.3] el equipo y el puntaje viven en EVALUACIÓN
     };
     const _picker = renderLayoutPicker;
     renderLayoutPicker = function () { return decorateLayoutPicker(_picker()); };
@@ -1768,7 +1770,7 @@ const Alpha = (function () {
       return i < 0 ? h + cards : h.slice(0, i) + cards + h.slice(i);
     };
     const _admin = admin;
-    admin = function () { if (isAdm() && !(db.users || []).length && navigator.onLine && !st.usersAsked) { st.usersAsked = true; setTimeout(() => loadUsers(), 0); } return _admin() + adminCard() + themeCard(); };
+    admin = function () { if (isAdm() && !(db.users || []).length && navigator.onLine && !st.usersAsked) { st.usersAsked = true; setTimeout(() => loadUsers(), 0); } return (_admin() + adminCard() + themeCard()).replace(/<h1>ADMINISTRACIÓN<\/h1><div class="sub">[^<]*<\/div>/, '<h1>AJUSTES</h1><div class="sub">TOCA UN GRUPO PARA ABRIRLO</div>'); };
     const _login = loginView;
     loginView = function () { return _login().replace('<h2>INICIO DE SESIÓN · SUC. 301</h2>', `<h2>INICIO DE SESIÓN · SUC. 301</h2><div class="alpha-login-tag"><span class="alpha-tag">${LABEL}</span></div>`); };
     const _scan = applyQuickScan;
@@ -2003,6 +2005,8 @@ const Alpha = (function () {
       const h = area.querySelector('h3');
       if (h) h.insertAdjacentElement('afterend', n);
       try { pinView(area, c); } catch (e) { console.warn(e); }   // [ALPHA 1.5.1]
+      if (st.lastCount !== id) { st.lastCount = id; st.step3 = false; } st.pick = false;
+      try { checklistSteps(); } catch (e) { /* */ }   // [ALPHA 1.6]
     };
     // [ALPHA 1.2] Inventarios: aviso de muebles contados que esperan autorización
     const _inv2 = inventory;
@@ -2493,6 +2497,311 @@ const Alpha = (function () {
     const s = PZ[fr.dataset.ly]; if (s) pinFit(fr, s);
   }));
 
+  /* =========================== [ALPHA 1.6] FÁCIL PARA TODOS =========================== */
+  const SEC = { dashboard: 'inicio', checklist: 'checklist', warehouse: 'bodega', resupply: 'surtidos', inventory: 'inventarios', reports: 'reportes', evaluation: 'evaluacion', admin: 'ajustes' };
+  const SEC_NAME = { inicio: 'INICIO', checklist: 'CHECKLIST', bodega: 'BODEGA', surtidos: 'RESURTIDOS', inventarios: 'INVENTARIOS', reportes: 'REPORTES', evaluacion: 'EVALUACIÓN', ajustes: 'AJUSTES' };
+  const GUIDES = {
+    inicio: [['👋', 'ESTE ES TU INICIO', 'AQUÍ ESTÁ SOLO LO QUE TE TOCA HACER. TOCA UN BOTÓN GRANDE PARA EMPEZAR.'],
+      ['🔢', 'TUS PENDIENTES', 'EL NÚMERO DE COLOR EN CADA BOTÓN TE DICE CUÁNTAS COSAS TIENES PENDIENTES AHÍ.'],
+      ['❓', 'SIEMPRE HAY AYUDA', 'SI NO SABES QUÉ HACER EN UNA PANTALLA, TOCA EL BOTÓN  ?  DE ABAJO A LA DERECHA.']],
+    checklist: [['🗂️', 'PASO 1 · ESCOGE EL MUEBLE', 'ELIGE DEPARTAMENTO, LOTE Y MUEBLE (O BÚSCALO / ESCANÉALO) Y TOCA  INICIAR / CONTINUAR CONTEO.'],
+      ['👆', 'PASO 2 · CUENTA', 'TOCA CADA TELA UNA VEZ POR CADA PIEZA QUE VEAS. LO CONTADO SE PONE VERDE CON SU NÚMERO. PELLIZCA O USA  +  PARA ACERCAR.'],
+      ['✅', 'PASO 3 · REVISA Y TERMINA', 'EN LA TABLA CORRIGE SI TE EQUIVOCASTE. SI ALGO QUEDÓ EN 0 ESCRIBE QUÉ PASÓ Y TOCA  FINALIZAR CONTEO.']],
+    bodega: [['📦', 'CONSULTA LA BODEGA', 'BUSCA POR CÓDIGO O NOMBRE (O ESCANEA) PARA SABER CUÁNTAS PIEZAS HAY GUARDADAS.'],
+      ['⇄', 'ENTRADAS Y SALIDAS', 'LO QUE ENTRA O SALE DE BODEGA SE REGISTRA AQUÍ Y SE GUARDA EN LA NUBE PARA TODOS.']],
+    surtidos: [['🚚', 'LO QUE HAY QUE BAJAR', 'AQUÍ VES LOS ARTÍCULOS QUE FALTAN EN PISO Y SÍ HAY EN BODEGA.'],
+      ['✔️', 'MÁRCALO AL BAJARLO', 'CUANDO LO PONGAS EN PISO, REGÍSTRALO. LO QUE NO SE BAJE A TIEMPO QUEDA COMO "SIN SURTIR".']],
+    inventarios: [['📋', 'CONTEOS POR AUTORIZAR', 'LO QUE SE CONTÓ EN EL CHECKLIST LLEGA AQUÍ ANTES DE CAMBIAR LAS EXISTENCIAS.'],
+      ['✍️', 'AUTORIZAR', 'REVISA LAS DIFERENCIAS Y ACEPTA. HASTA QUE SE AUTORIZA, EL PISO Y LA BODEGA NO CAMBIAN.']],
+    reportes: [['📊', 'REPORTES', 'DESCARGA EN EXCEL LO QUE NECESITES: EXISTENCIAS, INTELISIS, ARTÍCULOS SIN MOVIMIENTO Y MÁS.']],
+    evaluacion: [['★', 'EVALUACIÓN', 'AQUÍ SE VE QUIÉN CONTÓ CADA MUEBLE, LAS FALLAS Y EL AVANCE DEL CHECKLIST.']],
+    ajustes: [['⚙️', 'AJUSTES', 'TODO LO QUE CASI NO SE USA ESTÁ AQUÍ, AGRUPADO. TOCA UN GRUPO PARA ABRIRLO.'],
+      ['🔒', 'ZONA AVANZADA', 'LO QUE PUEDE BORRAR INFORMACIÓN ESTÁ EN LA ZONA AVANZADA Y PIDE CONFIRMAR ANTES DE ABRIR.'],
+      ['👥', 'GUÍAS POR USUARIO', 'EN USUARIOS PUEDES VOLVER A MOSTRARLE LAS GUÍAS A ALGUIEN (TODAS O SOLO UNA SECCIÓN).']]
+  };
+  const HELP = {
+    inicio: 'TOCA EL BOTÓN GRANDE DE LO QUE VAS A HACER. EL NÚMERO DE COLOR SON TUS PENDIENTES. ABAJO ESTÁ EL TABLERO COMPLETO.',
+    checklist1: 'ESCOGE DEPARTAMENTO, LOTE Y MUEBLE Y TOCA  INICIAR / CONTINUAR CONTEO.  TAMBIÉN PUEDES BUSCARLO O ESCANEAR SU QR.',
+    checklist2: 'TOCA CADA TELA UNA VEZ POR CADA PIEZA. SI TE EQUIVOCAS, CORRIGE EN LA TABLA. AL TERMINAR TOCA  LISTO, REVISAR Y TERMINAR.',
+    checklist3: 'REVISA LA TABLA. LO QUE QUEDÓ EN 0 NECESITA UNA OBSERVACIÓN. LUEGO TOCA  FINALIZAR CONTEO.',
+    bodega: 'BUSCA UN ARTÍCULO PARA VER CUÁNTO HAY EN BODEGA. LAS ENTRADAS Y SALIDAS SE REGISTRAN AQUÍ.',
+    surtidos: 'ESTO ES LO QUE HAY QUE BAJAR DE BODEGA AL PISO. MÁRCALO CUANDO LO BAJES.',
+    inventarios: 'AQUÍ SE AUTORIZAN LOS CONTEOS. HASTA QUE SE AUTORIZAN NO CAMBIAN LAS EXISTENCIAS.',
+    reportes: 'ESCOGE EL REPORTE Y DESCÁRGALO EN EXCEL.',
+    evaluacion: 'AVANCE DEL CHECKLIST, FALLAS Y QUIÉN CONTÓ CADA MUEBLE.',
+    ajustes: 'TOCA UN GRUPO PARA ABRIRLO. LO QUE PUEDE BORRAR INFORMACIÓN ESTÁ EN LA ZONA AVANZADA.'
+  };
+  const NEWS = { key: 'news:1.6', items: [
+    ['inicio', '🏠', 'NUEVA PANTALLA DE INICIO: SOLO LO QUE TE TOCA, CON BOTONES GRANDES.'],
+    ['checklist', '✅', 'EL CHECKLIST VA EN 3 PASOS: ESCOGE, CUENTA Y TERMINA.'],
+    ['checklist', '🔍', 'LOS CÍRCULOS AHORA SON AROS TRANSPARENTES Y PUEDES HACER ZOOM.'],
+    ['*', '❓', 'BOTÓN  ?  DE AYUDA EN CADA PANTALLA.'],
+    ['ajustes', '⚙️', 'ADMINISTRACIÓN AHORA SE LLAMA AJUSTES Y ESTÁ AGRUPADA. LO DELICADO, EN LA ZONA AVANZADA.'],
+    ['ajustes', '🛟', 'EN AJUSTES › RESPALDOS VES CUÁNDO FUE EL ÚLTIMO RESPALDO AUTOMÁTICO.']] };
+  const G = { seen: null, loading: false, open: false, step: 0, sec: '', news: false };
+  const gUser = () => up((me() || {}).username || db.user || '');
+  const gKey = () => 'suc301.alpha.guides.' + gUser();
+  function gLocal() { try { return JSON.parse(localStorage.getItem(gKey()) || '{}') || {}; } catch (e) { return {}; } }
+  function gLocalPut(o) { try { localStorage.setItem(gKey(), JSON.stringify(o)); } catch (e) { /* */ } }
+  function mySecs() { return Object.keys(SEC).filter(p => hasModulePermission(p) || (p === 'evaluation' && (isAdm() || isSup()))).map(p => SEC[p]); }
+  async function guidesLoad() {
+    if (G.loading || !gUser()) return;
+    const loc = gLocal();
+    if (!navigator.onLine) { if (!G.seen) G.seen = loc; return; }
+    G.loading = true;
+    try {
+      const r = await call('guides', { op: 'get' });
+      const srv = (r && r.seen) || {};
+      // lo que se vio sin internet se manda ahora
+      const pend = Object.keys(loc).filter(k => loc[k] && !srv[k] && loc[k] !== 'reset');
+      for (const k of pend) { try { await call('guides', { op: 'seen', key: k }); srv[k] = loc[k]; } catch (e) { /* luego */ } }
+      G.seen = srv; gLocalPut(srv);
+    } catch (e) { G.seen = G.seen || loc; }
+    G.loading = false;
+    guideCheck();
+  }
+  function guideMark(k) {
+    G.seen = G.seen || {}; G.seen[k] = Date.now();
+    const loc = gLocal(); loc[k] = G.seen[k]; gLocalPut(loc);
+    if (navigator.onLine) call('guides', { op: 'seen', key: k }).catch(() => {});
+  }
+  function guideCheck() {
+    if (window.SUC301_NOGUIDES === true) return;   // solo en pruebas automáticas
+    if (db.loggedOut || G.open || !G.seen || !gUser() || document.body.classList.contains('login-mode')) return;
+    if (document.querySelector('#alphaModal:not(.hide)') || document.getElementById('pwActual')) return;
+    const sec = SEC[page];
+    const items = NEWS.items.filter(i => i[0] === '*' || mySecs().includes(i[0]));
+    if (!G.seen[NEWS.key] && items.length && Object.keys(G.seen).some(k => /^g:/.test(k))) return newsShow(items);
+    if (!G.seen[NEWS.key] && !Object.keys(G.seen).some(k => /^g:/.test(k))) guideMark(NEWS.key);   // usuario nuevo: la guía ya le explica todo
+    if (sec && GUIDES[sec] && !G.seen['g:' + sec]) guideShow(sec);
+  }
+  function gBox() { let el = document.getElementById('alphaGuide'); if (!el) { el = document.createElement('div'); el.id = 'alphaGuide'; el.className = 'alpha-guide hide'; document.body.appendChild(el); } return el; }
+  function guideShow(sec, step) {
+    const g = GUIDES[sec]; if (!g) return;
+    G.open = true; G.sec = sec; G.step = step || 0; G.news = false;
+    const s = g[G.step], last = G.step === g.length - 1;
+    const el = gBox();
+    el.innerHTML = `<div class="alpha-guide-in"><div class="alpha-guide-tag">GUÍA · ${esc(SEC_NAME[sec] || sec)}</div><div class="alpha-guide-e">${s[0]}</div><h2>${esc(s[1])}</h2><p>${esc(s[2])}</p>
+      <div class="alpha-guide-dots">${g.map((x, i) => `<i class="${i === G.step ? 'on' : ''}"></i>`).join('')}</div>
+      <button type="button" class="btn" data-ro="ok" onclick="Alpha.guideNext()">${last ? 'ENTENDIDO' : 'SIGUIENTE ›'}</button>
+      ${last ? '' : '<button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.guideDone()">SALTAR</button>'}</div>`;
+    el.classList.remove('hide');
+  }
+  function guideNext() { const g = GUIDES[G.sec]; if (G.news) return guideDone(); if (G.step < g.length - 1) guideShow(G.sec, G.step + 1); else guideDone(); }
+  function guideDone() {
+    const el = gBox(); el.classList.add('hide'); el.innerHTML = '';
+    guideMark(G.news ? NEWS.key : 'g:' + G.sec);
+    G.open = false; G.news = false;
+    setTimeout(guideCheck, 250);
+  }
+  function newsShow(items) {
+    G.open = true; G.news = true;
+    const el = gBox();
+    el.innerHTML = `<div class="alpha-guide-in"><div class="alpha-guide-tag">${esc(LABEL)}</div><div class="alpha-guide-e">🎉</div><h2>QUÉ HAY DE NUEVO</h2>
+      <div class="alpha-news">${items.map(i => `<div><span>${i[1]}</span>${esc(i[2])}</div>`).join('')}</div>
+      <button type="button" class="btn" data-ro="ok" onclick="Alpha.guideDone()">ENTENDIDO</button></div>`;
+    el.classList.remove('hide');
+  }
+  /* --- botón ? --- */
+  function helpSec() {
+    const sec = SEC[page] || 'inicio';
+    if (sec !== 'checklist') return sec;
+    return 'checklist' + stepNow();
+  }
+  function helpOpen() {
+    const k = helpSec(), sec = SEC[page] || 'inicio';
+    modal(`<h3>❓ ¿QUÉ HAGO AQUÍ?</h3><p class="alpha-help-p">${esc(HELP[k] || HELP[sec] || '')}</p>
+      <div class="actions"><button type="button" class="btn" data-ro="ok" onclick="Alpha.close()">ENTENDIDO</button>${GUIDES[sec] ? `<button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.close();Alpha.guideShow('${sec}')">VER LA GUÍA COMPLETA</button>` : ''}</div>`);
+  }
+  function helpBtn() {
+    let b = document.getElementById('alphaHelp');
+    const show = !db.loggedOut && !document.body.classList.contains('login-mode') && !document.body.classList.contains('alpha-zfull');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'alphaHelp'; b.className = 'alpha-help'; b.textContent = '?'; b.title = 'AYUDA'; b.dataset.ro = 'ok'; b.onclick = helpOpen; document.body.appendChild(b); }
+    b.classList.toggle('hide', !show);
+  }
+  /* --- inicio por puesto --- */
+  function homeHtml() {
+    const u = me() || {}, name = up(String(u.fullName || db.user || '').split(/\s+/)[0] || '');
+    const can = m => hasModulePermission(m);
+    const pr = progress(), faults = (() => { try { return C.faultsOf(evs(), cyc().current).length; } catch (e) { return 0; } })();
+    const pendCounts = Object.values(pendingByDept()).reduce((a, l) => a + l.length, 0);
+    const orders = (db.orders || []).filter(o => up(o.status) !== 'COMPLETADO').length;
+    let bring = 0; try { bring = bringFor(scopeMuebles()).reduce((a, g) => a + g.rows.length, 0); } catch (e) { /* */ }
+    const mine = mineIds(), myLeft = mine.filter(id => !pr.done[id]).length;
+    const btn = (go_, ic, t, s, n, main, color) => `<button type="button" class="alpha-big${main ? ' hero' : ''}" data-ro="ok" onclick="${go_}"><span class="ic">${ic}</span><span class="tx"><b>${t}</b><small>${s}</small></span>${n ? `<span class="alpha-badge ${color || ''}">${n}</span>` : ''}</button>`;
+    const boss = isAdm() || isSup();
+    let h = `<div class="alpha-home">`;
+    if (boss) h += `<div class="alpha-kpi"><div class="g"><b>${pr.n}</b><small>MUEBLES<br>CONTADOS</small></div><div class="y"><b>${pr.total - pr.n}</b><small>POR<br>CONTAR</small></div><div class="r"><b>${faults}</b><small>CON<br>FALLA</small></div></div>`;
+    const list = [];
+    if (boss) {
+      if (can('inventory')) list.push(btn("go('inventory')", '✍️', isAdm() ? 'AUTORIZAR CONTEOS' : 'CONTEOS POR AUTORIZAR', 'REVISA DIFERENCIAS Y ACEPTA', pendCounts, true));
+      if (can('resupply')) list.push(btn("go('resupply')", '🚚', 'RESURTIDOS', 'LO QUE HAY QUE BAJAR DE BODEGA', bring + orders, false, 'r'));
+      if (can('checklist')) list.push(btn("go('checklist')", '✅', 'HACER CHECKLIST', 'CONTAR UN MUEBLE', 0));
+      if (can('warehouse')) list.push(btn("go('warehouse')", '📦', 'BODEGA', 'CONSULTAR Y REGISTRAR', 0));
+      if (can('reports')) list.push(btn("go('reports')", '📊', 'REPORTES', 'DESCARGAR EN EXCEL', 0));
+      if (isAdm()) list.push(btn("go('admin')", '⚙️', 'AJUSTES', 'CATÁLOGO, MUEBLES, USUARIOS', 0));
+    } else {
+      if (can('checklist')) list.push(btn("go('checklist')", '✅', 'HACER CHECKLIST', mine.length ? `TE FALTAN ${myLeft} DE TUS ${mine.length} MUEBLES` : 'CUENTA LOS MUEBLES', mine.length ? myLeft : 0, true));
+      if (can('warehouse')) list.push(btn("go('warehouse')", '📦', 'CONSULTAR BODEGA', '¿HAY PIEZAS DE UN ARTÍCULO?', 0));
+      if (can('resupply')) list.push(btn("go('resupply')", '🔔', 'MIS PENDIENTES', 'LO QUE HAY QUE BAJAR DE BODEGA', bring + orders, false, 'r'));
+      if (can('inventory')) list.push(btn("go('inventory')", '📋', 'INVENTARIOS', 'CONTEOS DE INVENTARIO', 0));
+    }
+    return h + list.join('') + '</div>';
+  }
+  function homeHead() {
+    const u = me() || {}, name = String(u.fullName || db.user || '').trim().split(/\s+/)[0] || '';
+    const boss = isAdm() || isSup();
+    const pr = progress();
+    const sub = boss ? 'CÓMO VA LA TIENDA' : (mineIds().length ? 'ESTO ES LO QUE TE TOCA HOY' : 'ESCOGE QUÉ VAS A HACER');
+    return head(`HOLA, ${name}`, sub + (pr.total ? ` · CHECKLIST ${pr.n} DE ${pr.total}` : ''));
+  }
+  /* --- pasos del checklist --- */
+  function stepNow() {
+    const area = document.getElementById('countArea');
+    if (!area || !area.innerHTML.trim()) return 1;
+    return st.step3 ? 3 : 2;
+  }
+  function stepsBar() {
+    const s = stepNow();
+    const t = ['ESCOGE EL MUEBLE', 'CUENTA', 'REVISA Y TERMINA'][s - 1];
+    return `<div class="alpha-steps-l">PASO ${s} DE 3 · ${t}</div><div class="alpha-steps">${[1, 2, 3].map(i => `<i class="${i <= s ? 'on' : ''}"></i>`).join('')}</div>`;
+  }
+  function checklistSteps() {
+    if (page !== 'checklist') return;
+    const area = document.getElementById('countArea');
+    const card = area && area.closest('.card');
+    if (!card) return;
+    const counting = !!area.innerHTML.trim() && !st.pick && window.SUC301_NOGUIDES !== true;   // en pruebas viejas se ve todo
+    card.classList.toggle('alpha-counting', counting);
+    let bar = document.getElementById('alphaSteps');
+    if (!bar) { bar = document.createElement('div'); bar.id = 'alphaSteps'; bar.className = 'alpha-stepbox'; card.insertBefore(bar, card.firstChild); }
+    bar.innerHTML = stepsBar() + (counting ? `<button type="button" class="btn small secondary" data-ro="ok" onclick="Alpha.pickAgain()">← CAMBIAR DE MUEBLE</button>` : '');
+    if (area.innerHTML.trim() && !area.querySelector('.alpha-step3btn')) {
+      const fr = area.querySelector('.alpha-zhold') || area.querySelector('.alpha-listonly');
+      if (fr) fr.insertAdjacentHTML('afterend', `<button type="button" class="btn alpha-step3btn" data-ro="ok" onclick="Alpha.toStep3()">LISTO, REVISAR Y TERMINAR ›</button>`);
+    }
+    if (st.step3 && area.innerHTML.trim() && !area.querySelector('.alpha-step3note')) {
+      const zeros = [...area.querySelectorAll('table tbody tr')].filter(tr => { const i = tr.querySelector('.position-controls input'); return i && Number(i.value) === 0; }).length;
+      const tw = area.querySelector('.tablewrap');
+      if (tw) tw.insertAdjacentHTML('beforebegin', `<div class="notice alpha-step3note">PASO 3 · REVISA LA TABLA. ${zeros ? `<b>${zeros} POSICIÓN(ES) EN 0</b>: ESCRIBE QUÉ PASÓ EN "OBSERVACIÓN". ` : 'TODO TIENE PIEZAS. '}AL FINAL TOCA <b>FINALIZAR CONTEO</b>.</div>`);
+    }
+  }
+  function pickAgain() { st.pick = true; st.step3 = false; checklistSteps(); const c = document.getElementById('countArea'); const card = c && c.closest('.card'); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  function toStep3() {
+    st.step3 = true;
+    const area = document.getElementById('countArea');
+    checklistSteps();
+    const el = area && (area.querySelector('.alpha-step3note') || area.querySelector('.tablewrap'));
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  /* --- ajustes agrupados --- */
+  const GRP = [
+    ['cat', '🗂️', 'CATÁLOGO Y MUEBLES', 'IMPORTAR EXCEL, EXPORTAR, EDITAR MUEBLES', /^(IMPORTAR CAT|AGREGAR PRODUCTO|CREAR LAYOUT|EDITOR |CATÁLOGO|RESPONSABLE POR MUEBLE)/],
+    ['lot', '🏬', 'DEPARTAMENTOS Y LOTES', 'CREAR, RENOMBRAR Y TRASPASAR', /^(DEPARTAMENTOS|LOTES)/],
+    ['usr', '👥', 'USUARIOS Y GUÍAS', 'ALTAS, PERMISOS Y VOLVER A MOSTRAR GUÍAS', /^USUARIOS/],
+    ['bak', '🛟', 'RESPALDOS', 'RESPALDO AUTOMÁTICO Y MANUAL', /^RESPALDOS/],
+    ['look', '🎨', 'APARIENCIA Y AVISOS', 'TEMA DE TEMPORADA', /^TEMA/],
+    ['adv', '⚠️', 'ZONA AVANZADA', 'BORRAR, UNIR, CORREGIR CÓDIGOS, PUBLICAR', /CONTROL$/]
+  ];
+  function grpOpen(k) {
+    st.grp = st.grp || {};
+    if (k === 'adv' && !st.grp.adv && !st.advOk) {
+      if (!confirm('LA ZONA AVANZADA TIENE OPCIONES QUE PUEDEN BORRAR O CAMBIAR MUCHA INFORMACIÓN.\n\n¿ABRIRLA?')) return;
+      st.advOk = true;
+    }
+    st.grp[k] = !st.grp[k];
+    const g = document.querySelector(`.alpha-grp[data-k="${k}"]`);
+    if (g) g.classList.toggle('open', !!st.grp[k]);
+    if (k === 'bak' && st.grp[k]) backupInfo();
+  }
+  function groupAdmin() {
+    if (page !== 'admin' || !isAdm()) return;
+    const view = document.getElementById('view');
+    if (!view || view.querySelector('.alpha-grps')) return;
+    st.grp = st.grp || {};
+    const allOpen = foldGet().__default === 'open' || window.SUC301_NOGUIDES === true;   // pruebas automáticas: todo abierto
+    if (st.mplan) st.grp.cat = true;
+    if (editorState && editorState.layoutId) st.grp.cat = true;
+    const box = document.createElement('div'); box.className = 'alpha-grps';
+    const bodies = {};
+    GRP.forEach(([k, ic, t, s]) => {
+      const g = document.createElement('div'); g.className = 'alpha-grp' + (k === 'adv' ? ' adv' : '') + ((st.grp[k] || (allOpen && (k !== 'adv' || window.SUC301_NOGUIDES === true))) ? ' open' : ''); g.dataset.k = k;
+      if (allOpen && k !== 'adv' && st.grp[k] === undefined) st.grp[k] = true;
+      g.innerHTML = `<button type="button" class="alpha-grp-h" data-ro="ok" onclick="Alpha.grpOpen('${k}')"><span class="ic">${ic}</span><span class="tx"><b>${t}</b><small>${s}</small></span><span class="ar">${k === 'adv' ? '🔒' : '›'}</span></button><div class="alpha-grp-b"></div>`;
+      bodies[k] = g.querySelector('.alpha-grp-b'); box.appendChild(g);
+    });
+    const cards = [...view.querySelectorAll('.card')].filter(c => !c.parentElement.closest('.card'));
+    const holders = new Set();
+    cards.forEach(c => {
+      const h = up(((c.querySelector('h3') || {}).textContent || '').replace(/^\s+/, ''));
+      const g = GRP.find(x => x[4].test(h));
+      if (!g) return;
+      if (c.parentElement !== view) holders.add(c.parentElement);
+      bodies[g[0]].appendChild(c);
+    });
+    holders.forEach(hd => { if (!hd.querySelector('.card')) hd.remove(); });
+    // grupos con 1 o 2 tarjetas: se ven abiertas (sin doble toque) salvo que el usuario las haya cerrado
+    const fs = foldGet();
+    Object.values(bodies).forEach(bd => { const cs = [...bd.children].filter(c => c.classList.contains('alpha-fold')); if (cs.length && cs.length <= 2) cs.forEach(c => { if (fs[c.dataset.foldKey] !== 'closed') c.classList.remove('alpha-closed'); }); });
+    bodies.usr.insertAdjacentHTML('afterbegin', `<div class="card alpha-card alpha-nofold"><h3>GUÍAS DE AYUDA</h3><div class="muted">CADA PERSONA VE LA GUÍA DE CADA SECCIÓN UNA SOLA VEZ. AQUÍ PUEDES VOLVER A MOSTRARLAS.</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.guideResetAsk('*')">VOLVER A MOSTRAR LAS GUÍAS A TODOS</button></div></div>`);
+    bodies.bak.insertAdjacentHTML('afterbegin', `<div class="card alpha-card alpha-nofold" id="alphaBak"><h3>RESPALDO AUTOMÁTICO</h3><div class="muted" id="alphaBakInfo">TODOS LOS DÍAS A LAS 2 AM SE GUARDA UNA COPIA COMPLETA EN TU DRIVE (SE CONSERVAN LAS ÚLTIMAS 30).</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.backupNow()">RESPALDAR AHORA</button></div></div>`);
+    const head0 = view.querySelector('.pagehead');
+    if (head0) head0.insertAdjacentElement('afterend', box); else view.insertBefore(box, view.firstChild);
+    // botón GUÍAS por usuario
+    bodies.usr.querySelectorAll('.scrollbox > .row').forEach(r => {
+      const u = ((r.querySelector('strong') || {}).textContent || '').trim();
+      const a = r.querySelector('.actions');
+      if (u && a && !a.querySelector('.alpha-gbtn')) a.insertAdjacentHTML('afterbegin', `<button type="button" class="btn small secondary alpha-gbtn" onclick="Alpha.guideResetAsk('${esc(u)}')">GUÍAS</button>`);
+    });
+    if (st.grp.bak) backupInfo();
+  }
+  function guideResetAsk(user) {
+    const who = user === '*' ? 'TODOS LOS USUARIOS' : up(user);
+    modal(`<h3>VOLVER A MOSTRAR GUÍAS · ${esc(who)}</h3><div class="muted">LA PRÓXIMA VEZ QUE ENTRE A ESA SECCIÓN LE VUELVE A SALIR LA GUÍA.</div>
+      <div class="alpha-gsecs"><button type="button" class="btn" onclick="Alpha.guideReset('${esc(user)}','')">TODAS LAS SECCIONES</button>
+      ${Object.keys(GUIDES).map(s => `<button type="button" class="btn secondary" onclick="Alpha.guideReset('${esc(user)}','${s}')">${esc(SEC_NAME[s])}</button>`).join('')}</div>
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.close()">CANCELAR</button></div>`);
+  }
+  async function guideReset(user, sec) {
+    if (!online('PARA REACTIVAR GUÍAS SE NECESITA INTERNET.')) return;
+    try {
+      await call('guides', { op: 'reset', user, sec: sec ? 'g:' + sec : '' });
+      close();
+      if (user === '*' || up(user) === gUser()) { G.seen = null; gLocalPut({}); guidesLoad(); }
+      toast(`LISTO: ${user === '*' ? 'A TODOS' : up(user)} LE VOLVERÁ A SALIR ${sec ? 'LA GUÍA DE ' + SEC_NAME[sec] : 'CADA GUÍA'}.`);
+    } catch (e) { toast(up(e.message || 'NO SE PUDO.')); }
+  }
+  async function backupInfo() {
+    const el = document.getElementById('alphaBakInfo');
+    if (!el || !navigator.onLine) return;
+    try {
+      const r = await call('system.backupInfo');
+      const box = document.getElementById('alphaBakInfo');
+      if (box && r) box.innerHTML = `${r.last ? `ÚLTIMO RESPALDO: <b>${esc(r.last)}</b>${r.lastName ? ' · ' + esc(r.lastName) : ''}` : 'TODAVÍA NO HAY RESPALDOS.'}<br>SE HACE SOLO TODOS LOS DÍAS (2 AM). SI UN DÍA NO SE HIZO, LA APP LO HACE AL ABRIRLA. SE CONSERVAN LOS ÚLTIMOS ${r.keep || 30}. ${r.count != null ? `HAY ${r.count} EN TU DRIVE.` : ''}`;
+    } catch (e) { /* sin info */ }
+  }
+  async function backupNow() {
+    if (!online()) return;
+    toast('GUARDANDO RESPALDO EN DRIVE…');
+    try { const r = await call('system.backup', { reason: 'MANUAL DESDE AJUSTES' }); toast(r.message || 'RESPALDO CREADO.'); backupInfo(); } catch (e) { toast(up(e.message || 'NO SE PUDO.')); }
+  }
+  /* --- palabras de tienda en el menú --- */
+  function navWords() {
+    const set = (p, t) => { const b = document.querySelector(`#nav [data-page="${p}"]`); if (b && b.dataset.w !== t) { b.dataset.w = t; b.innerHTML = t; } };
+    set('dashboard', '⌂ &nbsp; INICIO'); set('checklist', '▤ &nbsp; CHECKLIST'); set('admin', '⚙ &nbsp; AJUSTES');
+    const tt = document.getElementById('topTitle');
+    if (tt && !db.loggedOut) { if (page === 'dashboard') tt.textContent = 'INICIO'; else if (page === 'admin') tt.textContent = 'AJUSTES'; else if (page === 'checklist') tt.textContent = 'CHECKLIST'; }
+  }
+  function v16After() {
+    try { navWords(); } catch (e) { /* */ }
+    try { helpBtn(); } catch (e) { /* */ }
+    try { checklistSteps(); } catch (e) { console.warn(e); }
+    try { groupAdmin(); } catch (e) { console.warn(e); }
+    if (!db.loggedOut && Sync.hasSession && Sync.hasSession()) { if (!G.seen) guidesLoad(); else setTimeout(guideCheck, 300); }
+  }
+
   function afterRender() {
     if (!document.querySelector('.alpha-zhold.full')) document.body.classList.remove('alpha-zfull');
     document.body.classList.toggle('alpha-readonly', isSup());
@@ -2519,6 +2828,7 @@ const Alpha = (function () {
     applyReadOnly();
     try { notiScan(); } catch (e) { /* */ }
     try { applyTheme(); } catch (e) { /* */ }
+    v16After();
   }
 
 
@@ -3468,7 +3778,8 @@ const Alpha = (function () {
     setAttn, notiEnable, lblSet, lblSearch, lblPick, lblAll, lblPrint, tutorials, tutClose, tutMissing, _notiScan: notiScan, _attentionRows: attentionRows, _labelsHtml: labelsHtml,
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
-    _st: st, _askMotives: askMotives, _countDiffs: countDiffs
+    _st: st, _askMotives: askMotives, _countDiffs: countDiffs,
+    guideNext, guideDone, guideShow, guideResetAsk, guideReset, helpOpen, pickAgain, toStep3, grpOpen, backupNow, _G: G, _guideCheck: guideCheck, _home: homeHtml
   };
 })();
 window.Alpha = Alpha;
