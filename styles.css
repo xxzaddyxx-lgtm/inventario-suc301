@@ -483,3 +483,6 @@ body.alpha-zfull{overflow:hidden}
 .alpha-gsecs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
 .alpha-gsecs .btn:first-child{grid-column:1/-1}
 body.alpha-zfull .alpha-help{display:none}
+
+/* ===== ALPHA 1.6.1 · rollos acostados (Decoración vertical): aro en forma de barra ===== */
+.alpha-ring.alpha-rollos .layout-auto-pin{width:var(--pw,120px);height:var(--ph,26px);border-radius:999px}

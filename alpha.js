@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.6 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.6.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -387,7 +387,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.6';
+  const LABEL = 'ALPHA 1.6.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -2447,13 +2447,24 @@ const Alpha = (function () {
     for (let i = 0; i < pts.length; i++) for (let k = i + 1; k < pts.length; k++) d = Math.min(d, Math.hypot(pts[i][0] - pts[k][0], pts[i][1] - pts[k][1]));
     if (!isFinite(d)) d = W / 4;
     fr.style.setProperty('--pd', Math.max(22, Math.min(170, d * 0.82)) + 'px');
+    if (fr.classList.contains('alpha-rollos')) {   // [ALPHA 1.6.1] rollos acostados: el aro es una barra del ancho del rollo
+      let dy = Infinity, dx = Infinity;
+      for (let i = 0; i < pts.length; i++) for (let k = i + 1; k < pts.length; k++) {
+        const ax = Math.abs(pts[i][0] - pts[k][0]), ay = Math.abs(pts[i][1] - pts[k][1]);
+        if (ax < 4) dy = Math.min(dy, ay); else if (ay < 4) dx = Math.min(dx, ax);
+      }
+      if (!isFinite(dx)) dx = W * 0.45;
+      if (!isFinite(dy)) dy = d;
+      fr.style.setProperty('--pw', Math.max(40, dx * 0.8) + 'px');
+      fr.style.setProperty('--ph', Math.max(18, Math.min(dy * 0.9, dx * 0.3)) + 'px');
+    }
     const lab = hold.querySelector('.alpha-zbar b'); if (lab) lab.textContent = Math.round(s.z * 100) + '%';
   }
   function pinView(area, c) {
     const fr = area.querySelector('.layout-frame');
     if (!fr || fr.id === 'editorCanvasFrame') return;
     const s = PZ[c.layoutId] || (PZ[c.layoutId] = { z: 1, full: false, hide: false, sl: 0, st: 0 });
-    fr.dataset.ly = c.layoutId; fr.classList.add('alpha-ring'); fr.classList.toggle('alpha-hide', s.hide);
+    fr.dataset.ly = c.layoutId; fr.classList.add('alpha-ring'); { const f = findLayout(c.layoutId); fr.classList.toggle('alpha-rollos', !!(f && f.layout && f.layout.pinShape === 'bar')); } fr.classList.toggle('alpha-hide', s.hide);
     fr.querySelectorAll('.layout-auto-pin').forEach(b => {
       const sm = b.querySelector('small');
       const q = Number(b.textContent.replace(sm ? sm.textContent : '', '').trim()) || 0;
@@ -3351,6 +3362,22 @@ const Alpha = (function () {
     if (/^SIN POSICI/i.test(t)) return [];
     if (/^\d+(\s*,\s*\d+)*$/.test(t)) return t.split(/\s*,\s*/).map(Number);
     const out = [];
+    // [ALPHA 1.6.1] "Tramo A: 1, 4, 7 / Tramo B: 1"  ·  "Tramo 1: 5, 10"  ·  también "TRAMO A-10" (como lo exporta la app)
+    if (/tramo/i.test(t)) {
+      t.split(/\s*\/\s*/).forEach(seg => {
+        const m = seg.match(/^tramo\s*([a-z0-9]+)\s*:\s*(.+)$/i);
+        if (m) {
+          m[2].split(/\s*,\s*/).forEach(x => {
+            const r = x.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+            if (r) { const a = Number(r[1]), b = Number(r[2] || r[1]); for (let n = Math.min(a, b); n <= Math.max(a, b); n++) out.push(`TRAMO ${up(m[1])}-${n}`); }
+            else if (x) out.push(`TRAMO ${up(m[1])}-${up(x)}`);
+          });
+          return;
+        }
+        seg.split(/\s*,\s*/).forEach(x => { const l = x.match(/^tramo\s*([a-z0-9]+)\s*-\s*(\d+)$/i); if (l) out.push(`TRAMO ${up(l[1])}-${l[2]}`); else if (x.trim()) out.push(x.replace(/\s+/g, '').toUpperCase()); });
+      });
+      return out;
+    }
     t.split(/\s*[\/,]\s*/).forEach(part => {
       const c2 = part.match(/^cara\s*(\d+)\s*-\s*(\d+)$/i);
       if (c2) { out.push(`CARA ${c2[1]}-${c2[2]}`); return; }
@@ -3388,7 +3415,7 @@ const Alpha = (function () {
       Object.keys(per).forEach(k => {
         const x = by[k] = by[k] || { muebles: [], pos: [], resp: [] };
         x.muebles.push(mu.name);
-        x.pos.push(`${mu.name}: ${ly.listOnly && per[k].every(l => /^\d+$/.test(l)) ? 'SIN POSICIÓN' : per[k].join(', ')}`);
+        x.pos.push(`${mu.name}: ${ly.listOnly && per[k].every(l => /^\d+$/.test(l)) ? 'SIN POSICIÓN' : posText(per[k])}`);
         const r = mu.ownerName || users[mu.owner] || '';
         if (r && !x.resp.includes(r)) x.resp.push(r);
       });
@@ -3414,9 +3441,16 @@ const Alpha = (function () {
     } else download(`CATALOGO_SUC301_${C.ymd(new Date())}.csv`, csv(aoa));
     toast(`CATÁLOGO EXPORTADO: ${aoa.length - 1} ARTÍCULOS (UNA FILA POR SKU) · ${locCount()} UBICACIONES JUNTAS EN SU FILA.`);
   }
+  /** [ALPHA 1.6.1] junta "TRAMO A-1, TRAMO A-4, TRAMO B-1" como "TRAMO A: 1, 4 · TRAMO B: 1" (se vuelve a leer igual al importar). */
+  function posText(list) {
+    if (!list.some(l => /^TRAMO /.test(l))) return list.join(', ');
+    const g = {}, other = [];
+    list.forEach(l => { const m = String(l).match(/^TRAMO (\S+)-(\d+)$/); if (m) (g[m[1]] = g[m[1]] || []).push(Number(m[2])); else other.push(l); });
+    return Object.keys(g).sort(natural).map(t => `TRAMO ${t}-${g[t].sort((a, b) => a - b).join(`, TRAMO ${t}-`)}`).concat(other).join(', ');
+  }
   function posLabel(it) { return it && it.label ? it.label : (it ? it.pos : ''); }
   function labelOrder(a, b) {
-    const k = s => { const m = String(s).match(/^(ARRIBA(\d?)|E(\d+)|CARA (\d+))-?C?(\d+)$/); if (!m) return [9, 0, 0, s]; if (m[2] !== undefined && m[1].startsWith('ARRIBA')) return [0, Number(m[2] || 0), Number(m[5]), s]; if (m[3]) return [1, Number(m[3]), Number(m[5]), s]; return [2, Number(m[4]), Number(m[5]), s]; };
+    const k = s => { const t = String(s).match(/^TRAMO (\S+)-(\d+)$/); if (t) return [3, isNaN(t[1]) ? t[1].charCodeAt(0) : Number(t[1]), Number(t[2]), s]; const m = String(s).match(/^(ARRIBA(\d?)|E(\d+)|CARA (\d+))-?C?(\d+)$/); if (!m) return [9, 0, 0, s]; if (m[2] !== undefined && m[1].startsWith('ARRIBA')) return [0, Number(m[2] || 0), Number(m[5]), s]; if (m[3]) return [1, Number(m[3]), Number(m[5]), s]; return [2, Number(m[4]), Number(m[5]), s]; };
     const x = k(a), y = k(b);
     for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
     return String(x[3]).localeCompare(String(y[3]));
@@ -3617,7 +3651,7 @@ const Alpha = (function () {
       const deco = ly => {
         ly.listOnly = !!g.listOnly;
         if (g.goals) ly.goals = Object.assign({}, g.goals);
-        if (g.pina) { const u = pinaUrl(g.pina.file); ly.image = u; ly.originalImage = u; ly.crop = { left: 0, top: 0, right: 100, bottom: 100, zoom: 1, panX: 0, panY: 0 }; ly.pdfVersion = g.pina.pdf || ''; ly.pina = g.pina.pina || ''; ly.layoutRatio = g.pina.h / g.pina.w; }
+        if (g.pina) { const u = pinaUrl(g.pina.file); ly.image = u; ly.originalImage = u; ly.crop = { left: 0, top: 0, right: 100, bottom: 100, zoom: 1, panX: 0, panY: 0 }; ly.pdfVersion = g.pina.pdf || ''; ly.pina = g.pina.pina || ''; ly.layoutRatio = g.pina.h / g.pina.w; ly.pinShape = g.pina.kind === 'tramos' ? 'bar' : ''; }
       };
       if (g.existing) {
         const f = findLayout(g.existing.id);
