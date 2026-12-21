@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.5 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.5.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -387,7 +387,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.5';
+  const LABEL = 'ALPHA 1.5.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -2002,6 +2002,7 @@ const Alpha = (function () {
         + 'LAS EXISTENCIAS CAMBIAN CUANDO EL ADMINISTRADOR AUTORIZA.' + ((c.appliedSkus || []).length ? ' (YA AUTORIZADO)' : '');
       const h = area.querySelector('h3');
       if (h) h.insertAdjacentElement('afterend', n);
+      try { pinView(area, c); } catch (e) { console.warn(e); }   // [ALPHA 1.5.1]
     };
     // [ALPHA 1.2] Inventarios: aviso de muebles contados que esperan autorización
     const _inv2 = inventory;
@@ -2427,7 +2428,73 @@ const Alpha = (function () {
     db.moves.push({ id: Date.now(), type: 'CONTEO BORRADO SIN APLICAR', detail: `INVENTARIO FÍSICO ${s.date} · ${s.dept}`, at: new Date().toISOString(), user: up(db.user) });
     save(); render(); toast('INVENTARIO FÍSICO BORRADO.');
   }
+  /* ---------------- [ALPHA 1.5.1] checklist: aros transparentes + zoom + pantalla completa ---------------- */
+  const PZ = {};
+  function pinFit(fr, s) {
+    const ratio = Number(String(fr.style.aspectRatio || '1/0.75').split('/')[1]) || 0.75;
+    const sc = fr.parentNode, hold = sc.parentNode;
+    let base;
+    if (s.full) base = Math.min(window.innerWidth - 12, (window.innerHeight - hold.querySelector('.alpha-zbar').offsetHeight - 16) / ratio);
+    else base = Math.min(sc.clientWidth || fr.offsetWidth, window.innerHeight * 0.74 / ratio);
+    const W = Math.round(base * s.z);
+    fr.style.maxWidth = 'none'; fr.style.width = W + 'px'; fr.style.margin = (W <= sc.clientWidth ? '0 auto' : '0');
+    const pts = [...fr.querySelectorAll('.layout-auto-pin')].map(b => [parseFloat(b.style.left) / 100 * W, parseFloat(b.style.top) / 100 * W * ratio]);
+    let d = Infinity;
+    for (let i = 0; i < pts.length; i++) for (let k = i + 1; k < pts.length; k++) d = Math.min(d, Math.hypot(pts[i][0] - pts[k][0], pts[i][1] - pts[k][1]));
+    if (!isFinite(d)) d = W / 4;
+    fr.style.setProperty('--pd', Math.max(22, Math.min(170, d * 0.82)) + 'px');
+    const lab = hold.querySelector('.alpha-zbar b'); if (lab) lab.textContent = Math.round(s.z * 100) + '%';
+  }
+  function pinView(area, c) {
+    const fr = area.querySelector('.layout-frame');
+    if (!fr || fr.id === 'editorCanvasFrame') return;
+    const s = PZ[c.layoutId] || (PZ[c.layoutId] = { z: 1, full: false, hide: false, sl: 0, st: 0 });
+    fr.dataset.ly = c.layoutId; fr.classList.add('alpha-ring'); fr.classList.toggle('alpha-hide', s.hide);
+    fr.querySelectorAll('.layout-auto-pin').forEach(b => {
+      const sm = b.querySelector('small');
+      const q = Number(b.textContent.replace(sm ? sm.textContent : '', '').trim()) || 0;
+      b.dataset.q = q; b.classList.toggle('q0', !q); b.classList.toggle('qn', !!q);
+    });
+    const hold = document.createElement('div'); hold.className = 'alpha-zhold' + (s.full ? ' full' : '');
+    hold.innerHTML = `<div class="alpha-zbar"><button type="button" class="btn small secondary" data-ro="ok" data-z="-">−</button><b>100%</b><button type="button" class="btn small secondary" data-ro="ok" data-z="+">+</button>`
+      + `<button type="button" class="btn small secondary" data-ro="ok" data-z="h">${s.hide ? '👁 VER CÍRCULOS' : '👁 SOLO IMAGEN'}</button>`
+      + `<button type="button" class="btn small${s.full ? '' : ' secondary'}" data-ro="ok" data-z="f">${s.full ? '✕ CERRAR' : '⛶ PANTALLA COMPLETA'}</button></div><div class="alpha-zsc"></div>`;
+    fr.parentNode.insertBefore(hold, fr);
+    const sc = hold.querySelector('.alpha-zsc'); sc.appendChild(fr);
+    document.body.classList.toggle('alpha-zfull', s.full);
+    const setZ = (z, cx, cy) => {
+      z = Math.max(1, Math.min(4, z));
+      const r = sc.getBoundingClientRect(); cx = cx == null ? r.width / 2 : cx - r.left; cy = cy == null ? r.height / 2 : cy - r.top;
+      const fx = (sc.scrollLeft + cx) / (fr.offsetWidth || 1), fy = (sc.scrollTop + cy) / (fr.offsetHeight || 1);
+      s.z = z; pinFit(fr, s);
+      sc.scrollLeft = fx * fr.offsetWidth - cx; sc.scrollTop = fy * fr.offsetHeight - cy;
+      s.sl = sc.scrollLeft; s.st = sc.scrollTop;
+    };
+    hold.querySelector('.alpha-zbar').addEventListener('click', ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      const k = b.dataset.z;
+      if (k === '+') setZ(s.z + 0.5); else if (k === '-') setZ(s.z - 0.5);
+      else if (k === 'h' || k === 'f') { if (k === 'h') s.hide = !s.hide; else { s.full = !s.full; if (!s.full) s.z = 1; } drawCount(c.id); }
+    });
+    sc.addEventListener('scroll', () => { s.sl = sc.scrollLeft; s.st = sc.scrollTop; }, { passive: true });
+    let p0 = null;
+    const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    sc.addEventListener('touchstart', e => { if (e.touches.length === 2) p0 = { d: dist(e.touches), z: s.z }; }, { passive: true });
+    sc.addEventListener('touchmove', e => {
+      if (!p0 || e.touches.length !== 2) return;
+      e.preventDefault();
+      setZ(p0.z * dist(e.touches) / p0.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+    }, { passive: false });
+    sc.addEventListener('touchend', e => { if (e.touches.length < 2) p0 = null; }, { passive: true });
+    pinFit(fr, s);
+    sc.scrollLeft = s.sl; sc.scrollTop = s.st;
+  }
+  window.addEventListener('resize', () => document.querySelectorAll('.alpha-zsc .layout-frame').forEach(fr => {
+    const s = PZ[fr.dataset.ly]; if (s) pinFit(fr, s);
+  }));
+
   function afterRender() {
+    if (!document.querySelector('.alpha-zhold.full')) document.body.classList.remove('alpha-zfull');
     document.body.classList.toggle('alpha-readonly', isSup());
     if (!db.loggedOut && Sync.hasSession() && !Sync.needsFirstSync()) {
       if (page === 'checklist' && !document.querySelector('#view .alpha-today')) {

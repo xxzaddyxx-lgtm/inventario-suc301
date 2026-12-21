@@ -360,7 +360,7 @@ h3.alpha-fold-head,.alpha-fold-head h3{margin-top:0}
 @media print{ @page{size:letter;margin:9mm 8mm} }
 /* [ALPHA 1.4.1] círculos del checklist: más transparentes (se ve la foto del mueble) y un poco más grandes */
 .layout-auto-pin{background:rgba(200,16,46,.55);border:2px solid rgba(255,255,255,.9);min-width:40px;height:40px;font-size:14px;
-  box-shadow:0 1px 4px #0004;text-shadow:0 1px 2px #0009;-webkit-backdrop-filter:blur(1.5px);backdrop-filter:blur(1.5px)}
+  box-shadow:0 1px 4px #0004;text-shadow:0 1px 2px #0009}
 .layout-auto-pin small{font-size:11px;opacity:1}
 .layout-auto-pin:active{background:rgba(200,16,46,.8)}
 .layout-auto-pin.selected{background:rgba(181,18,27,.75)}
@@ -410,3 +410,27 @@ h3.alpha-fold-head,.alpha-fold-head h3{margin-top:0}
 .alpha-ficha-pina img{width:110px;border-radius:8px;border:1px solid #ddd}
 .alpha-listonly{margin-top:8px}
 .alpha-reset{margin:12px 0;padding:12px;border:2px solid #b5121b;border-radius:12px;background:#fff5f5;font-size:12px}
+/* [ALPHA 1.5] imagen de la piña nítida: sin suavizado extra al escalar */
+.layout-media-layer img{image-rendering:auto;-webkit-font-smoothing:antialiased}
+
+/* ===== ALPHA 1.5.1 · checklist: aros transparentes del tamaño de la piña + zoom ===== */
+.alpha-zhold{margin:12px 0}
+.alpha-zbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.alpha-zbar b{min-width:46px;text-align:center;font-size:13px}
+.alpha-zbar .btn{min-width:38px}
+.alpha-zsc{overflow:auto;-webkit-overflow-scrolling:touch;border-radius:12px;max-height:80vh;touch-action:pan-x pan-y}
+.alpha-zhold.full{position:fixed;inset:0;z-index:9500;background:#fff;margin:0;padding:6px;display:flex;flex-direction:column}
+.alpha-zhold.full .alpha-zsc{flex:1;max-height:none}
+body.alpha-zfull{overflow:hidden}
+.layout-frame.alpha-ring{touch-action:pan-x pan-y}
+.alpha-ring .layout-pins-layer{touch-action:pan-x pan-y}
+.alpha-ring .layout-auto-pin{width:var(--pd,40px);height:var(--pd,40px);min-width:0;padding:0;background:transparent!important;
+  border:2.5px solid rgba(200,16,46,.9);box-shadow:0 0 0 1.5px rgba(255,255,255,.95),inset 0 0 0 1.5px rgba(255,255,255,.95);
+  color:transparent;text-shadow:none;font-size:0;touch-action:pan-x pan-y;-webkit-tap-highlight-color:transparent}
+.alpha-ring .layout-auto-pin small{display:none}
+.alpha-ring .layout-auto-pin.qn{border-color:#1a9a4b;border-width:3.5px}
+.alpha-ring .layout-auto-pin.qn::after{content:attr(data-q);position:absolute;right:-4px;bottom:-4px;min-width:22px;height:22px;padding:0 5px;
+  border-radius:11px;background:#1a9a4b;color:#fff;font:800 13px/22px system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px #0006}
+.alpha-ring .layout-auto-pin:active{background:rgba(26,154,75,.25)!important}
+.alpha-ring .layout-auto-pin.alpha-fault{border-color:#c8102e;border-width:4px;background:rgba(200,16,46,.18)!important}
+.alpha-ring.alpha-hide .layout-auto-pin{opacity:0;pointer-events:none}
