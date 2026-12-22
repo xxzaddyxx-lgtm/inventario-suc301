@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.6.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.6.3 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -389,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.6.2';
+  const LABEL = 'ALPHA 1.6.3';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1832,9 +1832,17 @@ const Alpha = (function () {
     const _confirmCat = confirmCatalogImport;
     confirmCatalogImport = function () {
       const plan = st.mplan, ok = (importPreviewRows || []).length && hasModulePermission('admin');
+      const repl = [...document.querySelectorAll('.alpha-repl-ck:checked')].map(x => x.value);   // [ALPHA 1.6.3]
+      const rinfo = repl.length && plan ? replInfo(plan) : [];
+      if (repl.length && !confirm(`¿REEMPLAZAR TODO ${repl.join(' Y ')} CON ESTE EXCEL?\n\n` + rinfo.filter(r => repl.includes(r.dept)).map(r => `${r.dept}: SE QUITAN ${r.mu.length} MUEBLE(S) Y SE DAN DE BAJA ${r.pr.length - r.stock.length} ARTÍCULO(S).`).join('\n') + '\n\nLOS DEMÁS DEPARTAMENTOS NO SE TOCAN.')) return;
       const r = _confirmCat.apply(this, arguments);
       st.mplan = null;
       if (ok && plan && plan.groups.length) applyMueblePlan(plan);
+      if (ok && repl.length) {
+        const x = replApply(repl, rinfo);
+        save(); render();
+        setTimeout(() => toast(`${repl.join(' Y ')} REEMPLAZADO: ${x.nm} MUEBLE(S) VIEJOS QUITADOS · ${x.np} ARTÍCULO(S) DADOS DE BAJA${x.kept ? ` · ${x.kept} CON PIEZAS QUEDAN SIN MUEBLE` : ''}.`), 600);
+      }
       return r;
     };
     // [ALPHA 1.2] eliminar artículo aunque tenga existencia (con confirmación y kardex)
@@ -3672,6 +3680,51 @@ const Alpha = (function () {
     const multi = Object.keys(where).filter(k => where[k].length > 1).map(k => `${k} ESTÁ EN ${where[k].join(' Y ')}`);
     return { groups: order, multi };
   }
+  /** [ALPHA 1.6.3] REEMPLAZAR DEPARTAMENTO: qué sobra de cada departamento que trae el archivo. */
+  function replInfo(p) {
+    const depts = [...new Set(p.groups.map(g => g.dept))];
+    const keepIds = new Set(p.groups.filter(g => g.existing).map(g => g.existing.id));
+    const fileKeys = new Set((importPreviewRows || []).map(r => C.zeroKey(r.corrected || r.sku)));
+    return depts.map(d => {
+      const mu = allMuebles().filter(m => m.dept === d && !keepIds.has(m.id));
+      const pr = (db.products || []).filter(x => up(x.dept) === d && x.active !== false && !fileKeys.has(C.zeroKey(x.sku)));
+      const stock = pr.filter(x => Number(x.warehouse || 0) > 0 || Number(x.floor || 0) > 0);
+      return { dept: d, mu, pr, stock };
+    }).filter(x => x.mu.length || x.pr.length);
+  }
+  function replHtml(p) {
+    if (!isAdm()) return '';
+    const R = replInfo(p);
+    if (!R.length) return '';
+    return `<div class="alpha-repl"><b>¿ESTE ARCHIVO TRAE EL DEPARTAMENTO COMPLETO?</b> MARCA PARA QUE QUEDE EXACTAMENTE COMO EL EXCEL. SI SOLO MANDAS UNO O DOS MUEBLES, <u>NO</u> LO MARQUES.
+      ${R.map(r => `<label class="alpha-repl-row"><input type="checkbox" class="alpha-repl-ck" value="${esc(r.dept)}"> REEMPLAZAR TODO <b>${esc(r.dept)}</b>:
+        QUITAR <b>${r.mu.length} MUEBLE(S)</b> QUE YA NO VIENEN${r.pr.length ? ` Y DAR DE BAJA <b>${r.pr.length - r.stock.length} ARTÍCULO(S)</b> DE ${esc(r.dept)} QUE NO VIENEN` : ''}.
+        ${r.stock.length ? `<span class="alpha-warn-t">${r.stock.length} DE ELLOS TIENEN PIEZAS (PISO O BODEGA): NO SE DAN DE BAJA, SOLO QUEDAN SIN MUEBLE.</span>` : ''}
+        <details><summary>VER CUÁLES</summary><div class="footnote">${r.mu.length ? '<b>MUEBLES:</b> ' + r.mu.map(m => esc(m.name)).join(' · ') + '<br>' : ''}${r.pr.length ? '<b>ARTÍCULOS:</b> ' + r.pr.map(x => esc(x.sku + ' ' + x.name) + (r.stock.includes(x) ? ' <b>(TIENE PIEZAS)</b>' : '')).join(' · ') : ''}</div></details></label>`).join('')}
+      <div class="muted">NADA DE OTROS DEPARTAMENTOS SE TOCA. LOS CONTEOS ANTERIORES SE CONSERVAN EN EL HISTORIAL. LO DADO DE BAJA QUEDA EN EL KARDEX.</div></div>`;
+  }
+  function replApply(depts, info) {
+    let nm = 0, np = 0, kept = 0;
+    const R = info.filter(r => depts.includes(r.dept));
+    R.forEach(r => {
+      const ids = new Set(r.mu.map(m => m.id));
+      db.lots.forEach(l => { const before = (l.layouts || []).length; l.layouts = (l.layouts || []).filter(ly => !ids.has(String(ly.id))); nm += before - l.layouts.length; });
+      db.counts = (db.counts || []).filter(c => !(ids.has(String(c.layoutId)) && up(c.status) !== 'COMPLETADO'));   // conteo sin terminar de un mueble que ya no existe
+      const stockK = new Set(r.stock.map(x => C.zeroKey(x.sku)));
+      r.pr.forEach(x0 => {
+        const x = db.products.find(q => C.zeroKey(q.sku) === C.zeroKey(x0.sku)) || x0;   // el catálogo pudo reconstruirse al importar
+        if (stockK.has(C.zeroKey(x.sku))) { kept++; return; }
+        x.active = false;
+        db.moves.push({ id: Date.now() + np, sku: x.sku, type: 'BAJA', qty: 0, reason: 'BAJA AL REEMPLAZAR ' + r.dept, note: 'NO VIENE EN EL EXCEL DEL DEPARTAMENTO', at: new Date().toISOString(), user: up(db.user) });
+        np++;
+      });
+      db.moves.push({ id: Date.now() + 99999, type: 'DEPARTAMENTO REEMPLAZADO', detail: `${r.dept} · ${r.mu.length} MUEBLE(S) QUITADOS · ${r.pr.length - r.stock.length} ARTÍCULO(S) DADOS DE BAJA`, at: new Date().toISOString(), user: up(db.user) });
+    });
+    if (selectedLayoutId && !findLayout(selectedLayoutId)) selectedLayoutId = null;
+    // metas otra vez: ya sin los muebles viejos (ej. TERGAL STRETCH 2 + 2 = 4)
+    const t = new Set(); db.products.forEach(p => { if (R.some(r => up(p.dept) === r.dept)) t.add(C.zeroKey(p.sku)); }); recomputeGoals(t);
+    return { nm, np, kept };
+  }
   function mueblePlanHtml() {
     const p = st.mplan;
     if (!p || !p.groups.length || !(importPreviewRows || []).length) return '';
@@ -3683,6 +3736,7 @@ const Alpha = (function () {
         <td>${g.respName ? esc(g.respName) : (g.existing && g.existing.ownerName ? esc(g.existing.ownerName) + ' <small>(SE CONSERVA)</small>' : '—')}</td></tr>
         ${g.problems.length ? `<tr><td></td><td colspan="6"><div class="notice alpha-warn">${g.problems.map(esc).join('<br>')}</div></td></tr>` : ''}`).join('')}</tbody></table></div>
       ${p.multi.length ? `<details class="alpha-nolay"><summary>${p.multi.length} ARTÍCULO(S) ESTÁN EN VARIOS MUEBLES (ES NORMAL: CADA PIÑA TIENE SU UBICACIÓN; EL ARTÍCULO CUENTA UNA VEZ)</summary><div class="footnote">${p.multi.map(esc).join('<br>')}</div></details>` : ''}
+      ${replHtml(p)}
       ${isAdm() ? `<div class="alpha-reset"><b>¿EMPEZAR DESDE CERO CON ESTE ARCHIVO?</b> BORRA LOS ARTÍCULOS QUE NO VIENEN EN EL ARCHIVO, TODOS LOS MUEBLES, CONTEOS, INVENTARIOS Y FALLAS, Y LOS VUELVE A CREAR SOLO CON ESTE EXCEL. ANTES GUARDA UN RESPALDO EN TU DRIVE. SE CONSERVAN: USUARIOS, KARDEX, PISO Y BODEGA DE LOS ARTÍCULOS QUE SIGUEN, Y LOS RESPONSABLES DE CADA MUEBLE (POR NOMBRE).
         <div class="actions"><button type="button" class="btn danger" onclick="Alpha.resetFromPlan()">REINICIAR DESDE CERO CON ESTE ARCHIVO</button></div></div>` : ''}
       <div class="muted">CON <b>PIÑA ✔</b> EL MUEBLE QUEDA CON LA IMAGEN DEL LAYOUT Y CADA CÍRCULO EN SU LUGAR (AJUSTABLE EN LAYOUTS). LOS <b>DE LISTA</b> NO TRAEN POSICIONES: SE CUENTAN EN LA TABLA, SIN CÍRCULOS, HASTA QUE IMPORTES SUS POSICIONES. SE CONSERVAN LOS CONTEOS Y EL RESPONSABLE (SI LA COLUMNA VIENE VACÍA). PISO Y BODEGA NO SE TOCAN.</div></div>`;
@@ -3785,6 +3839,12 @@ const Alpha = (function () {
     // META del artículo = suma de la meta de cada piña donde está (si todas sus piñas la traen)
     const touched = new Set();
     plan.groups.forEach(g => Object.keys(g.goals || {}).forEach(k => touched.add(C.zeroKey(k))));
+    recomputeGoals(touched);
+    db.moves.push({ id: stamp + 1, type: 'MUEBLES DESDE CATÁLOGO', detail: `NUEVOS: ${made}, ACTUALIZADOS: ${changed}`, at: new Date().toISOString(), user: up(db.user) });
+    save(); render();
+    toast(`CATÁLOGO IMPORTADO · MUEBLES NUEVOS: ${made}, ACTUALIZADOS: ${changed}.`);
+  }
+  function recomputeGoals(touched) {
     if (touched.size) {
       const lays = [];
       (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => lays.push(ly)));
@@ -3801,9 +3861,6 @@ const Alpha = (function () {
         if (n && okAll) p.goal = sum;
       });
     }
-    db.moves.push({ id: stamp + 1, type: 'MUEBLES DESDE CATÁLOGO', detail: `NUEVOS: ${made}, ACTUALIZADOS: ${changed}`, at: new Date().toISOString(), user: up(db.user) });
-    save(); render();
-    toast(`CATÁLOGO IMPORTADO · MUEBLES NUEVOS: ${made}, ACTUALIZADOS: ${changed}.`);
   }
   /** Layouts › tabla (un mueble): corrige el 0 y NO crea artículos que no están en el catálogo. */
   function fixLayoutSkus(items) {
