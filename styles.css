@@ -654,3 +654,9 @@ body.alpha-qbar #countArea{padding-bottom:110px}
 .alpha-team-l .sw{width:6px!important;height:26px!important;border-radius:3px!important}
 .alpha-thx-h{display:flex;align-items:center;gap:10px}
 .alpha-kudo-f{display:flex;align-items:center;justify-content:center;gap:6px}
+
+/* ===== ALPHA 1.7.1 · trailer ===== */
+.alpha-trailer{border:1.5px dashed #c9ced4;border-radius:14px;padding:12px 14px;margin:0 0 14px;background:#fafbfc}
+.alpha-trailer.on{border:1.5px solid #2563eb;background:#eff5ff}
+.alpha-trailer-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.alpha-trailer .pill{background:#2563eb;color:#fff}

@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.7 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.7.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -389,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.7';
+  const LABEL = 'ALPHA 1.7.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -2915,11 +2915,134 @@ const Alpha = (function () {
   /** Catálogo de Ajustes: 60 a la vez (antes dibujaba los 2,000 de golpe). */
   window.AlphaCatRows = function (list) {
     const f = st.catF || 'ACTIVOS';
-    const L = f === 'TODOS' ? list : list.filter(p => (p.active === false) === (f === 'BAJA'));
+    const pk = f === 'SINMUEBLE' ? placedKeys() : null;
+    const L = f === 'TODOS' ? list : f === 'SINMUEBLE' ? list.filter(p => p.active !== false && !pk.has(C.zeroKey(p.sku))) : list.filter(p => (p.active === false) === (f === 'BAJA'));
     st.catTotal = L.length; st.catN = st.catN || 60;
     return L.slice(0, st.catN);
   };
+  /** [1.7.1] SKUs acomodados en algún mueble. */
+  function placedKeys() { const k = new Set(); (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => (ly.items || []).forEach(it => k.add(C.zeroKey(it.sku))))); return k; }
+  function unplaced() { const k = placedKeys(); return (db.products || []).filter(p => p.active !== false && !k.has(C.zeroKey(p.sku))); }
+  function exportUnplaced() {
+    const L = unplaced(); if (!L.length) return toast('TODOS LOS ARTÍCULOS ACTIVOS ESTÁN EN UN MUEBLE.');
+    const aoa = [['DEPARTAMENTO', 'LOTE', 'SKU', 'DESCRIPCIÓN', 'PISO', 'BODEGA', 'TOTAL']].concat(L.map(p => [p.dept, p.lot, p.sku, p.name, Number(p.floor || 0), Number(p.warehouse || 0), Number(p.floor || 0) + Number(p.warehouse || 0)]));
+    xlsx(aoa, 'SIN MUEBLE', `SUC301_ARTICULOS_SIN_MUEBLE_${C.ymd(new Date())}.xlsx`);
+  }
+  function bajaUnplaced(onlyZero) {
+    if (!isAdm()) return;
+    const L = unplaced().filter(p => !onlyZero || Number(p.floor || 0) + Number(p.warehouse || 0) === 0);
+    if (!L.length) return toast('NO HAY ARTÍCULOS PARA DAR DE BAJA.');
+    const pcs = L.reduce((a, p) => a + Number(p.floor || 0) + Number(p.warehouse || 0), 0);
+    if (!confirm(`¿DAR DE BAJA ${L.length} ARTÍCULO(S) QUE NO ESTÁN EN NINGÚN MUEBLE?${pcs ? `\n\nOJO: ENTRE TODOS TIENEN ${pcs} PIEZA(S) EN PISO/BODEGA. LA EXISTENCIA NO SE BORRA.` : ''}\n\nSE PUEDEN VOLVER A ACTIVAR DESDE "DADOS DE BAJA".`)) return;
+    const at = new Date().toISOString();
+    L.forEach((p, i) => { p.active = false; db.moves.push({ id: Date.now() + i, type: 'BAJA SKU', detail: `${p.sku} · ${p.name} (SIN MUEBLE)`, at, user: up(db.user) }); });
+    st.catF = 'ACTIVOS'; st.catN = 60; save(); render(); toast(`${L.length} ARTÍCULO(S) DADOS DE BAJA.`);
+  }
   function catMore() { st.catN = (st.catN || 60) + 200; render(); }
+
+  /* =========================== [ALPHA 1.7.1] TRAILER EN EL EXPORTE DE INVENTARIO =========================== */
+  // Lo que llega en el trailer se SUMA SOLO EN EL EXCEL (columna TRAILER). No toca piso ni bodega de la app.
+  const TR_KEY = 'suc301.alpha.trailer';
+  function trGet() { try { const t = JSON.parse(localStorage.getItem(TR_KEY) || 'null'); return t && t.items ? t : null; } catch (e) { return null; } }
+  function trSet(t) { try { if (t) localStorage.setItem(TR_KEY, JSON.stringify(t)); else localStorage.removeItem(TR_KEY); } catch (e) { /* */ } }
+  /** [1.7.1] Artículos que se registran por BULTO / CAJA / PAQUETE (instrucciones de registro). Clave = primeros 4 dígitos del SKU. */
+  const BULTOS = { '0953': ['BULTO', 5], '2110': ['PAQUETE', 50], '2116': ['PAQUETE', 20], '2401': ['BULTO', 10], '2410': ['BULTO', 2], '2613': ['PAQUETE', 10],
+    '2710': ['BULTO', 4], '2711': ['BULTO', 10], '2712': ['BULTO', 3], '3219': ['BULTO', 5], '4413': ['CAJA', 2], '4415': ['CAJA', 2], '4416': ['CAJA', 2],
+    '4460': ['PAQUETE', 10], '4461': ['PAQUETE', 10], '4462': ['PAQUETE', 10], '4466': ['CAJA', 2], '4501': ['CAJA', 2], '4504': ['CAJA', 2] };
+  function bultoOf(sku) { const m = String(sku || '').trim().match(/^\d+/); if (!m) return null; const k = m[0].padStart(4, '0').slice(0, 4); return BULTOS[k] || null; }
+  /** Piezas -> unidad de registro. Decimales SIEMPRE hacia arriba (3.5 -> 4). */
+  function toUnit(sku, pz) { const b = bultoOf(sku); return b ? { u: b[0], f: b[1], q: Math.ceil(Number(pz || 0) / b[1]) } : { u: 'PIEZA', f: 1, q: Number(pz || 0) }; }
+  const nName = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+  /** Lee el Excel/CSV del trailer. Sirve con SKU o, si no trae SKU (como el de CEDIS), con el NOMBRE del artículo. */
+  function trParse(rows) {
+    const norm = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const SKU = ['sku', 'codigo', 'cod', 'articulo', 'clave', 'item', 'codigoarticulo', 'claveart', 'clavedearticulo', 'art'];
+    const QTY = ['cantidad', 'cant', 'piezas', 'pzas', 'pzs', 'pz', 'unidades', 'qty', 'surtido', 'embarcado', 'enviado', 'cantidadenviada', 'cantidadsurtida'];
+    const DSC = ['nombre', 'descripcion', 'desc', 'nombredelarticulo', 'articulodescripcion', 'producto'];
+    const UNI = ['unidad', 'um', 'empaque', 'presentacion'];
+    let hr = -1, iS = -1, iQ = -1, iD = -1, iU = -1;
+    for (let r = 0; r < Math.min(rows.length, 15) && hr < 0; r++) {
+      const h = (rows[r] || []).map(norm);
+      const s = h.findIndex(x => SKU.includes(x)), d = h.findIndex(x => DSC.includes(x)), q = h.findIndex(x => QTY.includes(x));
+      if ((s >= 0 || d >= 0) && q >= 0) { hr = r; iS = s; iQ = q; iD = d; iU = h.findIndex(x => UNI.includes(x)); }
+    }
+    if (hr < 0) return null;
+    const byKey = new Map(), byName = new Map();
+    (db.products || []).forEach(p => { byKey.set(C.zeroKey(p.sku), p); const n = nName(p.name); if (n && !byName.has(n)) byName.set(n, p); });
+    const items = {}; let lines = 0, byN = 0;
+    rows.slice(hr + 1).forEach(r => {
+      const raw = iS >= 0 ? up(String(r[iS] ?? '').trim()) : '', name = iD >= 0 ? String(r[iD] ?? '').trim() : '';
+      let q = Number(String(r[iQ] ?? '').replace(/,/g, ''));
+      if ((!raw && !name) || !Number.isFinite(q) || q <= 0) return;
+      // "PAQ 10" / "CAJA 2" / "BULTO 5": la cantidad viene en paquetes -> piezas. "ROLLO 40" = 1 rollo (40 m) -> 1 pieza.
+      const um = iU >= 0 ? up(String(r[iU] || '')) : '', mm = um.match(/^(PAQ|PAQUETE|CAJA|BULTO|CJ|BTO)\S*\s*(\d+)/);
+      if (mm) q *= Number(mm[2]);
+      let p = raw ? byKey.get(C.zeroKey(raw)) : null;
+      if (!p && name) { p = byName.get(nName(name)); if (p) byN++; }
+      const k = p ? C.zeroKey(p.sku) : 'N:' + nName(name || raw);
+      items[k] = items[k] || { sku: p ? p.sku : (raw && /\d/.test(raw) ? raw : ''), qty: 0, name: up(p ? p.name : name) };
+      items[k].qty += Math.round(q); lines++;
+    });
+    return { items, lines, byN };
+  }
+  async function trLoad(input) {
+    const f = input && input.files && input.files[0]; if (!f) return;
+    try {
+      const rows = await readTabularFile(f), r = trParse(rows || []);
+      input.value = '';
+      if (!r) return toast('NO ENCONTRÉ LAS COLUMNAS. EL ARCHIVO DEL TRAILER NECESITA SKU O NOMBRE DEL ARTÍCULO, Y CANTIDAD.');
+      if (!Object.keys(r.items).length) return toast('EL ARCHIVO NO TRAE CANTIDADES.');
+      const old = trGet();
+      let t = { files: [], items: {}, at: new Date().toISOString() };
+      if (old && confirm(`YA HAY UN TRAILER CARGADO (${old.files.join(', ')}).\n\nACEPTAR = SUMAR ESTE ARCHIVO AL MISMO TRAILER (VARIAS HOJAS).\nCANCELAR = REEMPLAZARLO POR ESTE.`)) t = old;
+      Object.entries(r.items).forEach(([k, x]) => { if (t.items[k]) t.items[k].qty += x.qty; else t.items[k] = x; });
+      t.files = t.files.concat(up(f.name)); trSet(t);
+      const pcs = Object.values(r.items).reduce((a, x) => a + x.qty, 0), out = Object.keys(r.items).filter(k => k.startsWith('N:')).length;
+      db.moves.push({ id: Date.now(), type: 'TRAILER CARGADO (SOLO EXPORTE)', detail: `${up(f.name)} · ${r.lines} RENGLONES · ${pcs} PZAS${out ? ` · ${out} SIN ENCONTRAR` : ''}`, at: new Date().toISOString(), user: up(db.user) });
+      save(); render(); toast(`TRAILER LISTO: ${r.lines} RENGLONES${out ? ` · ${out} NO ESTÁN EN EL CATÁLOGO` : ''}.`);
+    } catch (e) { toast('NO SE PUDO LEER EL ARCHIVO: ' + up(e.message || '')); }
+  }
+  function trClear() { if (!confirm('¿QUITAR EL TRAILER? EL EXCEL VOLVERÁ A SALIR SOLO CON LO CONTADO.')) return; trSet(null); render(); toast('TRAILER QUITADO.'); }
+  function trSummary(t) {
+    const v = Object.entries(t.items), out = v.filter(([k]) => k.startsWith('N:'));
+    return { skus: v.length, pcs: v.reduce((a, [, x]) => a + x.qty, 0), out };
+  }
+  function trailerBox() {
+    if (page !== 'reports' || !['stock', 'intelisis'].includes(reportTab)) return;
+    const acts = [...document.querySelectorAll('#view .actions')].find(a => a.querySelector('button[onclick^="exportReport"]'));
+    if (!acts || document.getElementById('alphaTrailer')) return;
+    const t = trGet(), S = t && trSummary(t);
+    acts.insertAdjacentHTML('afterend', `<div id="alphaTrailer" class="alpha-trailer ${t ? 'on' : ''}">
+      <div class="alpha-trailer-h">🚚 <b>TRAILER</b> ${t ? `<span class="pill">${S.skus} ARTÍCULOS · ${S.pcs.toLocaleString('es-MX')} PZAS</span>` : '<span class="muted">¿LLEGÓ TRAILER DURANTE EL CHECKLIST?</span>'}</div>
+      ${t ? `<div class="muted">${esc(t.files.join(' + '))} · CARGADO ${esc(fmtDay(t.at))}. EL EXCEL SALE CON <b>TRAILER</b>, <b>TOTAL + TRAILER</b> Y LA <b>CANTIDAD A CAPTURAR</b> (BULTO/CAJA/PAQUETE HACIA ARRIBA).${S.out.length ? ` <b>${S.out.length} ${S.out.length === 1 ? "ARTÍCULO NO ESTÁ" : "ARTÍCULOS NO ESTÁN"} EN EL CATÁLOGO</b>: ${S.out.length === 1 ? "VA" : "VAN"} AL FINAL DEL EXCEL.` : ''} NO SE TOCA PISO NI BODEGA.</div>`
+        : '<div class="muted">CARGA EL EXCEL DEL TRAILER (EL DE CEDIS TAL CUAL: ARTÍCULO, NOMBRE, CANTIDAD, UNIDAD). SE SUMA SOLO EN EL EXCEL QUE EXPORTAS; NO CAMBIA PISO NI BODEGA. LOS ARTÍCULOS DE BULTO/CAJA/PAQUETE SALEN YA CONVERTIDOS.</div>'}
+      <div class="actions" style="margin-top:8px"><label class="btn small ${t ? 'secondary' : ''}" style="cursor:pointer">${t ? 'AGREGAR OTRO ARCHIVO' : 'CARGAR ARCHIVO DEL TRAILER'}<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="Alpha.trLoad(this)"></label>${t ? '<button type="button" class="btn small danger" onclick="Alpha.trClear()">QUITAR TRAILER</button>' : ''}</div></div>`);
+  }
+  // El EXPORTAR de Reportes (EXISTENCIAS / INTELISIS): convierte a BULTO/CAJA/PAQUETE y suma el trailer si hay.
+  if (typeof exportReport === 'function') {
+    const _exp = exportReport;
+    exportReport = function (fmt) {
+      if (!['stock', 'intelisis'].includes(reportTab)) return _exp(fmt);
+      const t = trGet(), S = t && trSummary(t), stamp = new Date().toISOString().slice(0, 10), prods = getFilteredReportProducts();
+      const tq = p => t ? ((t.items[C.zeroKey(p.sku)] || {}).qty || 0) : 0;
+      const filt = reportFilters.dept || reportFilters.lot || reportFilters.search;
+      const TR = t ? ['TRAILER (PZ)', 'TOTAL + TRAILER (PZ)'] : [];
+      const ISQ = sku => Object.prototype.hasOwnProperty.call(db.intelisisStock || {}, sku);
+      let aoa;
+      if (reportTab === 'stock') {
+        aoa = [['DEPARTAMENTO', 'LOTE', 'DESCRIPCIÓN', 'CÓDIGO', 'BODEGA (PZ)', 'PISO (PZ)', 'TOTAL CONTADO (PZ)', ...TR, 'UNIDAD', 'PZ POR UNIDAD', 'CANTIDAD A CAPTURAR', 'META']]
+          .concat(prods.map(p => { const c = p.warehouse + p.floor, all = c + tq(p), u = toUnit(p.sku, all); return [p.dept, p.lot, p.name, p.sku, p.warehouse, p.floor, c, ...(t ? [tq(p), all] : []), u.u, u.f, u.q, p.goal]; }));
+        if (t && !filt) S.out.forEach(([, x]) => aoa.push(['NO EN CATÁLOGO', '', x.name, x.sku, 0, 0, 0, x.qty, x.qty, 'PIEZA', 1, x.qty, '']));
+      } else {
+        aoa = [['DEPARTAMENTO', 'LOTE', 'SKU', 'DESCRIPCIÓN', 'FÍSICO CONTADO (PZ)', ...TR, 'UNIDAD', 'PZ POR UNIDAD', 'FÍSICO EN UNIDAD', 'TEÓRICO INTELISIS', 'DIFERENCIA']]
+          .concat(prods.map(p => { const c = p.floor + p.warehouse, all = c + tq(p), u = toUnit(p.sku, all), iq = ISQ(p.sku) ? Number(db.intelisisStock[p.sku] || 0) : u.q; return [p.dept, p.lot, p.sku, p.name, c, ...(t ? [tq(p), all] : []), u.u, u.f, u.q, iq, u.q - iq]; }));
+        if (t && !filt) S.out.forEach(([, x]) => aoa.push(['NO EN CATÁLOGO', '', x.sku, x.name, 0, x.qty, x.qty, 'PIEZA', 1, x.qty, '', '']));
+      }
+      const name = `suc301_${reportTab}${t ? '_con_trailer' : ''}_${stamp}`;
+      if (fmt === 'xlsx') exportSheetOrCSV(name, (reportTab === 'stock' ? 'EXISTENCIAS' : 'INTELISIS') + (t ? ' + TRAILER' : ''), aoa);
+      else download(`${name}.csv`, csv(aoa));
+    };
+  }
 
   /* =========================== [ALPHA 1.6.6] DADOS DE BAJA: filtrar y eliminar de verdad =========================== */
   function bajaFilters() {
@@ -2942,12 +3065,17 @@ const Alpha = (function () {
       const tb = catCard.querySelector('tbody'), left = (st.catTotal || 0) - rows.length;
       if (tb && left > 0) tb.insertAdjacentHTML('beforeend', `<tr><td colspan="7" style="text-align:center"><button type="button" class="btn secondary" onclick="Alpha.catMore()">VER MÁS (${left} RESTANTES)</button> <span class="muted">O USA LOS FILTROS / BUSCAR</span></td></tr>`);
       const fb = catCard.querySelector('.filterbar');
-      (fb || catCard.querySelector('h3')).insertAdjacentHTML('afterend', bfBar('cat', st.catF, (db.products || []).length - nb, nb, nb ? `<button type="button" class="btn small danger" onclick="Alpha.purgeProducts()">ELIMINAR LOS ${nb} ARTÍCULOS DADOS DE BAJA</button>` : ''));
+      const un = unplaced(), unZ = un.filter(p => Number(p.floor || 0) + Number(p.warehouse || 0) === 0).length;
+      const ex = st.catF === 'SINMUEBLE'
+        ? (un.length ? `<button type="button" class="btn small" onclick="Alpha.exportUnplaced()">EXPORTAR EXCEL</button>${unZ ? `<button type="button" class="btn small danger" onclick="Alpha.bajaUnplaced(true)">DAR DE BAJA LOS ${unZ} SIN EXISTENCIA</button>` : ''}${un.length > unZ ? `<button type="button" class="btn small secondary" onclick="Alpha.bajaUnplaced(false)">DAR DE BAJA LOS ${un.length}</button>` : ''}` : '')
+        : (nb ? `<button type="button" class="btn small danger" onclick="Alpha.purgeProducts()">ELIMINAR LOS ${nb} ARTÍCULOS DADOS DE BAJA</button>` : '');
+      (fb || catCard.querySelector('h3')).insertAdjacentHTML('afterend', bfBar('cat', st.catF, (db.products || []).length - nb, nb, ex, un.length));
+      if (st.catF === 'SINMUEBLE') catCard.querySelector('.alpha-bf').insertAdjacentHTML('afterend', `<div class="muted" style="margin:6px 0 10px">ACTIVOS EN CATÁLOGO QUE NO ESTÁN EN NINGÚN MUEBLE (${un.length}). ACTIVOS − SIN MUEBLE = ${(db.products || []).length - nb - un.length} ARTÍCULOS EN MUEBLES.${un.length ? ' SI TIENEN PIEZAS, PRIMERO DECIDE SI LOS ACOMODAS EN UN MUEBLE.' : ''}</div>`);
     }
   }
-  function bfBar(k, cur, na, nb, extra) {
+  function bfBar(k, cur, na, nb, extra, nu) {
     const b = (v, t) => `<button type="button" class="btn small ${cur === v ? '' : 'secondary'}" onclick="Alpha.bfSet('${k}','${v}')">${t}</button>`;
-    return `<div class="alpha-bf">${b('ACTIVOS', `ACTIVOS (${na})`)}${b('BAJA', `DADOS DE BAJA (${nb})`)}${b('TODOS', 'TODOS')}${extra ? `<span class="alpha-bf-x">${extra}</span>` : ''}</div>`;
+    return `<div class="alpha-bf">${b('ACTIVOS', `ACTIVOS (${na})`)}${nu !== undefined ? b('SINMUEBLE', `SIN MUEBLE (${nu})`) : ''}${b('BAJA', `DADOS DE BAJA (${nb})`)}${b('TODOS', 'TODOS')}${extra ? `<span class="alpha-bf-x">${extra}</span>` : ''}</div>`;
   }
   function bfSet(k, v) { if (k === 'lot') st.lotF = v; else { st.catF = v; st.catN = 60; } render(); }
   /** Borra artículos (y los quita de sus muebles). El historial (kardex, conteos terminados) se queda como registro. */
@@ -3483,6 +3611,7 @@ const Alpha = (function () {
     try { helpBtn(); } catch (e) { /* */ }
     try { checklistSteps(); } catch (e) { console.warn(e); }
     try { bajaFilters(); } catch (e) { console.warn(e); }
+    try { trailerBox(); } catch (e) { console.warn(e); }
     try { groupAdmin(); } catch (e) { console.warn(e); }
     if (!db.loggedOut && Sync.hasSession && Sync.hasSession()) { if (!G.seen) guidesLoad(); else setTimeout(guideCheck, 300); }
     if (!db.loggedOut && Sync.hasSession && Sync.hasSession()) { kudosLoad(); avatarsLoad(); try { avatarPaint(); } catch (e) { /* */ } if (page === 'dashboard') setTimeout(finalForOthers, 1200); }
@@ -4542,7 +4671,7 @@ const Alpha = (function () {
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs,
-    fillAll, goNext, stopNext, celebClose, animSet, _celebMueble: celebrateMueble, _celebAll: celebrateAll, avatarPick, avatarSave, catMore, _catSvg: catSvg, kudosAsk, kudosGive, kudoOk, _personStats: personStats, _cycleStats: cycleStats, quickClose, quickFull, cgToggle, bfSet, purgeProducts, purgeLots, _readSwaps: readSwaps, _pendingByDept: pendingByDept, _posGoal: posGoal, _nextMueble: nextFor,
+    fillAll, goNext, stopNext, celebClose, animSet, _celebMueble: celebrateMueble, _celebAll: celebrateAll, avatarPick, avatarSave, catMore, exportUnplaced, bajaUnplaced, trLoad, trClear, _trParse: trParse, _toUnit: toUnit, _catSvg: catSvg, kudosAsk, kudosGive, kudoOk, _personStats: personStats, _cycleStats: cycleStats, quickClose, quickFull, cgToggle, bfSet, purgeProducts, purgeLots, _readSwaps: readSwaps, _pendingByDept: pendingByDept, _posGoal: posGoal, _nextMueble: nextFor,
     guideNext, guideDone, guideShow, guideResetAsk, guideReset, helpOpen, pickAgain, toStep3, grpOpen, backupNow, _G: G, _guideCheck: guideCheck, _home: homeHtml
   };
 })();
