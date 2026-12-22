@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.6.3 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.6.4 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -389,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.6.3';
+  const LABEL = 'ALPHA 1.6.4';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1815,7 +1815,7 @@ const Alpha = (function () {
     // [ALPHA 1.2.1] el mismo archivo del catálogo puede traer MUEBLE / POSICION / RESPONSABLE
     const _prevCat121 = previewCatalogImport;
     previewCatalogImport = async function () {
-      st.mplan = null;
+      st.mplan = null; st.swaps = null;
 
       const file = document.getElementById('catalogImportFile')?.files?.[0];   // se toma ANTES de redibujar
       st.importFile = file || null;
@@ -1826,6 +1826,7 @@ const Alpha = (function () {
       try {
         if (isAdm() && !(db.users || []).length && navigator.onLine) { try { const r = await Sync.api('users.list', {}); db.users = r.users; } catch (e) { /* sin conexión */ } }
         st.mplan = await buildMueblePlan(file);
+        st.swaps = await readSwaps(file);   // [ALPHA 1.6.4]
       } catch (e) { console.error('[ALPHA]', e); st.mplan = null; }
       if (st.mplan && st.mplan.groups.length) { render(); toast(`VISTA PREVIA LISTA · ${st.mplan.groups.length} MUEBLE(S) EN EL ARCHIVO.`); }
     };
@@ -1835,9 +1836,24 @@ const Alpha = (function () {
       const repl = [...document.querySelectorAll('.alpha-repl-ck:checked')].map(x => x.value);   // [ALPHA 1.6.3]
       const rinfo = repl.length && plan ? replInfo(plan) : [];
       if (repl.length && !confirm(`¿REEMPLAZAR TODO ${repl.join(' Y ')} CON ESTE EXCEL?\n\n` + rinfo.filter(r => repl.includes(r.dept)).map(r => `${r.dept}: SE QUITAN ${r.mu.length} MUEBLE(S) Y SE DAN DE BAJA ${r.pr.length - r.stock.length} ARTÍCULO(S).`).join('\n') + '\n\nLOS DEMÁS DEPARTAMENTOS NO SE TOCAN.')) return;
+      // [ALPHA 1.6.4] intercambios: números de HOY, tomados ANTES de importar y de borrar nada
+      const swaps = ok && st.swaps && st.swaps.length ? swapPlan(st.swaps) : null;
+      const swMu = swaps ? [...new Set(swaps.map(x => x.mueble))] : [];
+      const before = swaps ? muebleSums(swMu) : [];
+      if (swaps && swaps.some(x => x.state !== 'YA HECHO')) {
+        if (!confirm(`¿HACER ${swaps.filter(x => x.state !== 'YA HECHO').length} INTERCAMBIO(S)?\n\nEL QUE ENTRA RECIBE LA BODEGA Y EL PISO DE HOY DEL QUE SALE (SE REEMPLAZA, NO SE SUMA) Y EL QUE SALE SE BORRA.\nANTES SE GUARDA UN RESPALDO EN DRIVE.`)) return;
+        if (navigator.onLine) { call('system.backup', { reason: 'ANTES DE INTERCAMBIOS' }).catch(() => {}); }
+        else if (!confirm('SIN INTERNET NO SE PUEDE GUARDAR EL RESPALDO EN DRIVE. ¿SEGUIR DE TODOS MODOS?')) return;
+      }
       const r = _confirmCat.apply(this, arguments);
-      st.mplan = null;
+      st.mplan = null; st.swaps = null;
       if (ok && plan && plan.groups.length) applyMueblePlan(plan);
+      if (swaps) {
+        const R = swapApply(swaps);
+        const after = muebleSums(swMu);
+        save(); render();
+        setTimeout(() => swapReport(R, before.map((b, i) => ({ m: b.m, bw: b.w, bf: b.f, aw: after[i].w, af: after[i].f }))), 700);
+      }
       if (ok && repl.length) {
         const x = replApply(repl, rinfo);
         save(); render();
@@ -2527,6 +2543,95 @@ const Alpha = (function () {
   window.addEventListener('resize', () => document.querySelectorAll('.alpha-zsc .layout-frame').forEach(fr => {
     const s = PZ[fr.dataset.ly]; if (s) pinFit(fr, s);
   }));
+
+  /* =========================== [ALPHA 1.6.4] INTERCAMBIOS (sale → entra en el mismo lugar) =========================== */
+  /** Hoja "Intercambios" del Excel: Mueble | Posicion | SKU sale | … | SKU entra | … | Bodega que pasa (referencia). */
+  async function readSwaps(file) {
+    try {
+      if (!file || typeof XLSX === 'undefined') return [];
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const name = (wb.SheetNames || []).find(n => /intercambio/i.test(n));
+      if (!name) return [];
+      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' });
+      if (aoa.length < 2) return [];
+      const h = aoa[0].map(normH);
+      const col = re => h.findIndex(x => re.test(x));
+      const iM = col(/^mueble/), iP = col(/^posici|^lugar/), iO = col(/sku.*sale|sale/), iI = col(/sku.*entra|entra/), iR = col(/bodega/);
+      if (iO < 0 || iI < 0) return [];
+      return aoa.slice(1).filter(r => String(r[iO]).trim() && String(r[iI]).trim()).map(r => ({
+        mueble: up(r[iM] || ''), pos: String(r[iP] ?? '').trim(), out: up(String(r[iO]).replace(/\s+/g, '')), inn: up(String(r[iI]).replace(/\s+/g, '')),
+        ref: Number(String(r[iR] ?? '').replace(/[^\d.-]/g, '')) || 0 }));
+    } catch (e) { console.warn('[ALPHA] intercambios', e); return []; }
+  }
+  const prodBy = sku => (db.products || []).find(x => C.zeroKey(x.sku) === C.zeroKey(sku));
+  /** Con los números de HOY en la app: qué pasa en cada intercambio. */
+  function swapPlan(sw) {
+    return sw.map(s => {
+      const o = prodBy(s.out), i = prodBy(s.inn);
+      if (!o && i) return { ...s, state: 'YA HECHO', wh: 0, fl: 0 };           // ya se hizo antes: no se vuelven a pasar existencias
+      if (!o) return { ...s, state: 'SALE NO EXISTE: SE USA LA REFERENCIA', wh: s.ref, fl: 0 };
+      return { ...s, state: 'PASA', wh: Number(o.warehouse || 0), fl: Number(o.floor || 0), outName: o.name };
+    });
+  }
+  function swapHtml() {
+    const sw = st.swaps; if (!sw || !sw.length) return '';
+    const P = swapPlan(sw);
+    const done = P.filter(x => x.state === 'YA HECHO').length;
+    return `<div class="alpha-swap"><h4>INTERCAMBIOS: ${P.length} ARTÍCULO(S) SALEN Y OTRO ENTRA EN SU MISMO LUGAR</h4>
+      <div class="muted">ANTES DE QUITAR NADA, EL QUE ENTRA RECIBE LA BODEGA Y EL PISO QUE TIENE <b>HOY</b> EN LA APP EL QUE SALE (SE REEMPLAZA, NO SE SUMA). LUEGO EL QUE SALE SE BORRA (POR SKU). ANTES SE GUARDA UN RESPALDO EN DRIVE.</div>
+      ${done ? `<div class="notice">${done} YA SE HABÍAN HECHO: NO SE VUELVEN A PASAR EXISTENCIAS.</div>` : ''}
+      ${swapTable(P, x => x.state === 'YA HECHO' ? null : [x.wh, x.fl], 'TOTAL QUE PASA')}</div>`;
+  }
+  /** Se corre DESPUÉS de importar (el que entra ya existe) con los números tomados ANTES. */
+  function swapApply(P) {
+    const res = [];
+    const inLay = sku => { let n = 0; (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => { if ((ly.items || []).some(it => C.zeroKey(it.sku) === C.zeroKey(sku))) n++; })); return n; };
+    P.forEach((x, k) => {
+      if (x.state === 'YA HECHO') { res.push({ ...x }); return; }
+      const i = prodBy(x.inn), o = prodBy(x.out);
+      if (!i) { res.push({ ...x, state: 'NO SE ENCONTRÓ EL QUE ENTRA' }); return; }
+      i.warehouse = x.wh; i.floor = x.fl; i.active = true;
+      const at = new Date().toISOString();
+      db.moves.push({ id: Date.now() + k * 3, sku: i.sku, type: 'INTERCAMBIO', qty: x.wh + x.fl, reason: 'ENTRA EN LUGAR DE ' + x.out, note: `${x.mueble} · LUGAR ${x.pos} · BODEGA ${x.wh} · PISO ${x.fl}`, at, user: up(db.user) });
+      let gone = 'BORRADO';
+      if (o) {
+        o.warehouse = 0; o.floor = 0;
+        db.moves.push({ id: Date.now() + k * 3 + 1, sku: o.sku, type: 'INTERCAMBIO', qty: -(x.wh + x.fl), reason: 'SALE; LO RECIBE ' + x.inn, note: `${x.mueble} · LUGAR ${x.pos}`, at, user: up(db.user) });
+        if (inLay(o.sku)) gone = 'SIGUE EN OTRO MUEBLE (NO SE BORRA)';
+        else { db.products = db.products.filter(p => p !== o); db.moves.push({ id: Date.now() + k * 3 + 2, type: 'ELIMINACIÓN SKU', detail: `${o.sku} · ${o.name} (INTERCAMBIO)`, at, user: up(db.user) }); }
+      }
+      res.push({ ...x, state: 'PASÓ', gone });
+    });
+    return res;
+  }
+  /** Tabla que cabe en el celular: por mueble · LUGAR | SALE → ENTRA | BODEGA | PISO. */
+  function swapTable(L, val, totLabel) {
+    let tw = 0, tf = 0, h = '';
+    [...new Set(L.map(x => x.mueble))].forEach(m => {
+      h += `<tr class="alpha-swap-m"><td colspan="4">${esc(m)}</td></tr>`;
+      L.filter(x => x.mueble === m).forEach(x => {
+        const v = val(x); if (v) { tw += v[0]; tf += v[1]; }
+        h += `<tr><td><b>${esc(x.pos)}</b></td><td class="alpha-swap-s"><span>SALE ${esc(x.out)}</span><span>ENTRA <b>${esc(x.inn)}</b></span>${x.state && !/^(PASA|PASÓ)$/.test(x.state) ? `<small>${esc(x.state)}</small>` : ''}</td><td><b>${v ? v[0] : '—'}</b></td><td><b>${v ? v[1] : '—'}</b></td></tr>`;
+      });
+    });
+    return `<table class="alpha-swap-t"><thead><tr><th>LUG.</th><th>SALE → ENTRA</th><th>BOD.</th><th>PISO</th></tr></thead><tbody>${h}<tr class="alpha-swap-m"><td colspan="2">${totLabel}</td><td>${tw}</td><td>${tf}</td></tr></tbody></table>`;
+  }
+  function swapReport(R, sums) {
+    st.lastSwap = { R, sums };
+    modal(`<h3>✔ ${R.filter(x => x.state === 'PASÓ').length} INTERCAMBIOS HECHOS</h3>
+      <div class="alpha-swap">${swapTable(R, x => x.state === 'PASÓ' ? [x.wh, x.fl] : null, 'TOTAL QUE PASÓ')}</div>
+      ${sums.map(s => `<div class="notice ${s.bw === s.aw && s.bf === s.af ? '' : 'alpha-warn'}"><b>${esc(s.m)}</b>: BODEGA ${s.bw} → ${s.aw} · PISO ${s.bf} → ${s.af} ${s.bw === s.aw && s.bf === s.af ? '✔ IGUAL ANTES Y DESPUÉS' : '⚠ NO CUADRA: REVISA'}</div>`).join('')}
+      <div class="muted">TODO QUEDA EN EL KARDEX (MOVIMIENTO "INTERCAMBIO").</div>
+      <div class="actions"><button type="button" class="btn" onclick="Alpha.close()">LISTO</button></div>`);
+  }
+  function muebleSums(names) {
+    return names.map(m => {
+      const ly = allMuebles().find(x => muebleKey(x.name) === muebleKey(m));
+      const ks = new Set(ly ? ly.items.map(i => C.zeroKey(i.sku)) : []);
+      let w = 0, f = 0; ks.forEach(k => { const p = prodBy(k); if (p) { w += Number(p.warehouse || 0); f += Number(p.floor || 0); } });
+      return { m, w, f };
+    });
+  }
 
   /* =========================== [ALPHA 1.6.2] PIÑA COMPLETA + SIGUIENTE MUEBLE =========================== */
   /** Meta de UNA posición: la meta del artículo en este mueble repartida entre sus posiciones. */
@@ -3690,7 +3795,11 @@ const Alpha = (function () {
       const pr = (db.products || []).filter(x => up(x.dept) === d && x.active !== false && !fileKeys.has(C.zeroKey(x.sku)));
       const stock = pr.filter(x => Number(x.warehouse || 0) > 0 || Number(x.floor || 0) > 0);
       return { dept: d, mu, pr, stock };
-    }).filter(x => x.mu.length || x.pr.length);
+    }).filter(x => {
+      // solo si el archivo parece traer el departamento completo (al menos la mitad de sus muebles de hoy)
+      const inFile = p.groups.filter(g => g.dept === x.dept).length, today = allMuebles().filter(m => m.dept === x.dept).length;
+      return (x.mu.length || x.pr.length) && inFile >= Math.max(3, today / 2);
+    });
   }
   function replHtml(p) {
     if (!isAdm()) return '';
@@ -3736,6 +3845,7 @@ const Alpha = (function () {
         <td>${g.respName ? esc(g.respName) : (g.existing && g.existing.ownerName ? esc(g.existing.ownerName) + ' <small>(SE CONSERVA)</small>' : '—')}</td></tr>
         ${g.problems.length ? `<tr><td></td><td colspan="6"><div class="notice alpha-warn">${g.problems.map(esc).join('<br>')}</div></td></tr>` : ''}`).join('')}</tbody></table></div>
       ${p.multi.length ? `<details class="alpha-nolay"><summary>${p.multi.length} ARTÍCULO(S) ESTÁN EN VARIOS MUEBLES (ES NORMAL: CADA PIÑA TIENE SU UBICACIÓN; EL ARTÍCULO CUENTA UNA VEZ)</summary><div class="footnote">${p.multi.map(esc).join('<br>')}</div></details>` : ''}
+      ${swapHtml()}
       ${replHtml(p)}
       ${isAdm() ? `<div class="alpha-reset"><b>¿EMPEZAR DESDE CERO CON ESTE ARCHIVO?</b> BORRA LOS ARTÍCULOS QUE NO VIENEN EN EL ARCHIVO, TODOS LOS MUEBLES, CONTEOS, INVENTARIOS Y FALLAS, Y LOS VUELVE A CREAR SOLO CON ESTE EXCEL. ANTES GUARDA UN RESPALDO EN TU DRIVE. SE CONSERVAN: USUARIOS, KARDEX, PISO Y BODEGA DE LOS ARTÍCULOS QUE SIGUEN, Y LOS RESPONSABLES DE CADA MUEBLE (POR NOMBRE).
         <div class="actions"><button type="button" class="btn danger" onclick="Alpha.resetFromPlan()">REINICIAR DESDE CERO CON ESTE ARCHIVO</button></div></div>` : ''}
@@ -3977,7 +4087,7 @@ const Alpha = (function () {
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs,
-    fillAll, goNext, stopNext, _posGoal: posGoal, _nextMueble: nextFor,
+    fillAll, goNext, stopNext, _readSwaps: readSwaps, _posGoal: posGoal, _nextMueble: nextFor,
     guideNext, guideDone, guideShow, guideResetAsk, guideReset, helpOpen, pickAgain, toStep3, grpOpen, backupNow, _G: G, _guideCheck: guideCheck, _home: homeHtml
   };
 })();
