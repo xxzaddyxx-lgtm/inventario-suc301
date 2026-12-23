@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.8.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.8.2 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -389,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.8.1';
+  const LABEL = 'ALPHA 1.8.2';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -3349,7 +3349,8 @@ const Alpha = (function () {
   function vSku(q) {
     const t = vN(q).replace(/[-_/]/g, ' ').split(' ').filter(Boolean);
     if (!t.some(w => /\d/.test(w) || VNUM[w])) return '';
-    const out = t.map(w => /^\d+[a-z]?\d*$/i.test(w) ? w : VNUM[w] || VLET[w] || (w.length === 1 ? w : null));
+    // cualquier pedazo con números y letras ("4917", "l19", "4917l19") se queda tal cual; palabras = número o letra deletreada
+    const out = t.map(w => /^[a-z0-9]*\d[a-z0-9]*$/i.test(w) ? w : VNUM[w] || VLET[w] || (w.length === 1 ? w : null));
     if (out.some(x => x === null)) return '';
     return out.join('').toUpperCase();
   }
