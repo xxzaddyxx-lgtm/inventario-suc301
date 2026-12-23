@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.8 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.8.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -389,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.8';
+  const LABEL = 'ALPHA 1.8.1';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -3291,12 +3291,12 @@ const Alpha = (function () {
     ['CHECKLIST', ['"CONTAR BLANCOS" (UN DEPARTAMENTO)', '"CONTAR ULTRAMESA" (UN MUEBLE)', '"MIS MUEBLES"', '"SIGUIENTE MUEBLE"', '"PIÑA COMPLETA"', '"TERMINAR MUEBLE"', '"¿CUÁNTOS FALTAN?"']],
     ['FALLAS', ['"MODO FALLAS"', '"FALLA PIEZAS POR EMPATAR" (A LOS CÍRCULOS SELECCIONADOS)', '"LISTO"']],
     ['INVENTARIO', ['"INICIAR INVENTARIO"', '"AVANCE DEL INVENTARIO"']],
-    ['BUSCAR', ['"BUSCAR POLISEDA BLANCO"', '"¿DÓNDE ESTÁ POLISEDA BLANCO?"']],
+    ['BUSCAR', ['"BUSCAR POLISEDA BLANCO"', '"BUSCAR 5617 L 19" (POR SKU)', '"¿DÓNDE ESTÁ POLISEDA BLANCO?"']],
     ['TRÁILER', ['"¿QUÉ VIENE EN EL TRÁILER?"', '"YA LLEGÓ EL TRÁILER"']],
     ['REPORTES', ['"EXPORTAR EXISTENCIAS"', '"AUDITORÍA" / "ENVÍOS DE MÁS"']],
     ['AYUDA', ['"AYUDA" / "¿QUÉ PUEDO DECIR?"']]];
   function voiceHelp(heard) {
-    modal(`<h2>🎤 ¿QUÉ PUEDO DECIR?</h2>${heard ? `<div class="notice alpha-warn">ESCUCHÉ: <b>"${esc(up(heard))}"</b> · NO LO ENTENDÍ. PRUEBA CON ALGUNO DE ESTOS:</div>` : '<div class="muted">TOCA 🎤 Y DI UNO DE ESTOS COMANDOS:</div>'}
+    modal(`<h2>🎤 ¿QUÉ PUEDO DECIR?</h2>${heard ? `<div class="notice alpha-warn">ESCUCHÉ: <b>"${esc(up(heard))}"</b> · NO LO ENTENDÍ. PRUEBA CON ALGUNO DE ESTOS:</div>` : '<div class="muted">TOCA 🎤 Y DI UNO DE ESTOS COMANDOS. (DEJA PRESIONADO 🎤 PARA VER ESTA LISTA.)</div>'}
       <div class="alpha-vh">${VOICE_HELP.map(g => `<div><b>${g[0]}</b>${g[1].map(x => `<span>${esc(x)}</span>`).join('')}</div>`).join('')}</div>
       <div class="actions"><button type="button" class="btn" onclick="Alpha.close();Alpha.voice()">🎤 HABLAR</button><button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>`);
   }
@@ -3304,7 +3304,11 @@ const Alpha = (function () {
     if (!SR || db.loggedOut || !gUser() || document.getElementById('pwActual')) { const b0 = document.getElementById('alphaMic'); if (b0) b0.remove(); return; }
     if (document.getElementById('alphaMic')) return;
     const b = document.createElement('button'); b.type = 'button'; b.id = 'alphaMic'; b.className = 'alpha-mic'; b.dataset.ro = 'ok'; b.title = 'COMANDOS DE VOZ'; b.textContent = '🎤';
-    b.onclick = () => voice(); document.body.appendChild(b);
+    let lp = null, long = false;
+    b.addEventListener('pointerdown', () => { long = false; clearTimeout(lp); lp = setTimeout(() => { long = true; try { navigator.vibrate && navigator.vibrate(30); } catch (e) { /* */ } voiceHelp(); }, 600); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => b.addEventListener(e, () => clearTimeout(lp)));
+    b.addEventListener('contextmenu', e => e.preventDefault());
+    b.onclick = () => { if (long) { long = false; return; } voice(); }; document.body.appendChild(b);
   }
   function voice() {
     if (!SR) return toast('ESTE CELULAR O NAVEGADOR NO TIENE RECONOCIMIENTO DE VOZ.');
@@ -3325,13 +3329,37 @@ const Alpha = (function () {
     try { r.start(); } catch (e) { end(); }
   }
   const vN = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  // [1.8.1] Palabras que el dictado del celular confunde -> palabra del catálogo.
+  const VSYN = { poliza: 'poliseda', polizas: 'poliseda', policia: 'poliseda', raza: 'razo', razon: 'razo', raso: 'razo', terral: 'tergal', tergas: 'tergal', tergar: 'tergal',
+    popeline: 'popelina', filtro: 'fieltro', filtros: 'fieltro', fucsia: 'fiusha', fiusa: 'fiusha', fusia: 'fiusha', silki: 'silky', flanel: 'flannel',
+    organsa: 'organza', orgasmo: 'organza', saten: 'satin', satin: 'satin', gramante: 'bramante', bramantes: 'bramante', estrech: 'stretch', estres: 'stretch', estrés: 'stretch',
+    zarga: 'sarga', carga: 'sarga', pelpa: 'felpa', peyon: 'pellon', payon: 'pellon', gambaya: 'cambaya', chales: 'chalis', jacquard: 'jackard', yacar: 'jackard', jacar: 'jackard',
+    aullado: 'ahulado', ulado: 'ahulado', chifon: 'shiffon', chiffon: 'shiffon', glitter: 'gliter', cherpa: 'sherpa', flis: 'fleece', chedron: 'shedron', trico: 'tricot',
+    gerga: 'jerga', lute: 'yute', capitoneado: 'capitonado', turquesa: 'turqueza', caqui: 'kaki', buganvilia: 'bugambilia', magali: 'magaly' };
+  const VJOIN = [['poli seda', 'poliseda'], ['ultra mesa', 'ultramesa'], ['charo mesa', 'charomesa'], ['charola mesa', 'charomesa'], ['cristal mesa', 'cristamesa'], ['fiesta mesa', 'fiestamesa'],
+    ['lo neta', 'loneta'], ['pop elina', 'popelina'], ['fiel tro', 'fieltro'], ['sil qui', 'silky'], ['ale manisco', 'alemanisco'], ['palia cate', 'paliacate'], ['charo lona', 'charolona'], ['tercio pelo', 'terciopelo']];
+  /** Cómo suena: z=s=c(e,i), v=b, ll=y, qu=k, sin h, sin n final. Se aplica igual a lo dicho y al catálogo. */
+  const vPh = w => w.replace(/ch/g, '#').replace(/sh/g, '#').replace(/ll/g, 'y').replace(/qu/g, 'k').replace(/c(?=[ei])/g, 's').replace(/c/g, 'k').replace(/h/g, '').replace(/#/g, 'ch')
+    .replace(/z/g, 's').replace(/v/g, 'b').replace(/w/g, 'u').replace(/ck/g, 'k').replace(/(.)\1/g, '$1').replace(/(?<=..)n$/, '');
+  function vFix(q) { let t = ' ' + vN(q) + ' '; VJOIN.forEach(([a, b]) => { t = t.split(' ' + a + ' ').join(' ' + b + ' '); }); return t.trim().split(' ').map(w => VSYN[w] || w).join(' '); }
+  const vKey = s => vFix(s).split(' ').map(vPh).join(' ');
+  // SKU dictado: "5617 ele 19", "5617 L 19", "cinco seis uno siete ele uno nueve" -> 5617L19
+  const VLET = { a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', efe: 'f', ge: 'g', hache: 'h', i: 'i', jota: 'j', ka: 'k', ele: 'l', eme: 'm', ene: 'n', o: 'o', pe: 'p', cu: 'q', erre: 'r', ere: 'r', ese: 's', te: 't', u: 'u', uve: 'v', equis: 'x', ye: 'y', zeta: 'z', l: 'l' };
+  const VNUM = { cero: '0', uno: '1', una: '1', dos: '2', tres: '3', cuatro: '4', cinco: '5', seis: '6', siete: '7', ocho: '8', nueve: '9', diez: '10', once: '11', doce: '12', trece: '13', catorce: '14', quince: '15', dieciseis: '16', diecisiete: '17', dieciocho: '18', diecinueve: '19', veinte: '20' };
+  function vSku(q) {
+    const t = vN(q).replace(/[-_/]/g, ' ').split(' ').filter(Boolean);
+    if (!t.some(w => /\d/.test(w) || VNUM[w])) return '';
+    const out = t.map(w => /^\d+[a-z]?\d*$/i.test(w) ? w : VNUM[w] || VLET[w] || (w.length === 1 ? w : null));
+    if (out.some(x => x === null)) return '';
+    return out.join('').toUpperCase();
+  }
   /** El mejor parecido entre lo que se dijo y una lista de nombres (palabras en común). */
   function vBest(said, list, key) {
-    const w = vN(said).split(' ').filter(x => x.length > 1 && !['el', 'la', 'los', 'las', 'de', 'del', 'mueble', 'departamento', 'color'].includes(x));
+    const w = vKey(said).split(' ').filter(x => x.length > 1 && !['el', 'la', 'los', 'las', 'de', 'del', 'mueble', 'departamento', 'kolor'].includes(x));
     if (!w.length) return null;
     let best = null, bs = 0;
     list.forEach(o => {
-      const n = vN(key(o)), nw = n.split(' ');
+      const n = vKey(key(o)), nw = n.split(' ');
       let s = 0; w.forEach(x => { if (nw.includes(x)) s += 2; else if (nw.some(y => y.startsWith(x) || x.startsWith(y))) s += 1; });
       if (n === w.join(' ')) s += 5;
       const sc = s / (w.length * 2) - nw.length * 0.01;
@@ -3342,9 +3370,14 @@ const Alpha = (function () {
   function curCount() { return db.counts.find(x => x.layoutId === selectedLayoutId && up(x.status) !== 'COMPLETADO'); }
   function vSearch(q) {
     const qn = nName(q); if (!qn) return voiceHelp(q);
-    const words = vN(q).split(' ').filter(x => x.length > 1);
+    const sku = vSku(q), sk = sku ? C.zeroKey(sku) : '';
+    const words = vKey(q).split(' ').filter(x => x.length > 1);
     const placed = {}; (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => (ly.items || []).forEach(it => { (placed[C.zeroKey(it.sku)] = placed[C.zeroKey(it.sku)] || new Set()).add(up(ly.name)); })));
-    const L = (db.products || []).filter(p => p.active !== false).map(p => { const n = vN(p.name); return { p, s: words.filter(w => n.includes(w)).length }; }).filter(x => x.s === words.length).slice(0, 30);
+    const act = (db.products || []).filter(p => p.active !== false);
+    let L = sk ? act.filter(p => C.zeroKey(p.sku) === sk).map(p => ({ p })) : [];
+    if (sk && !L.length) L = act.filter(p => C.zeroKey(p.sku).includes(sk) || up(p.sku).includes(sku)).slice(0, 30).map(p => ({ p }));
+    if (!L.length) L = act.map(p => { const n = vKey(p.name); return { p, s: words.filter(w => n.includes(w)).length }; }).filter(x => x.s === words.length).slice(0, 30);
+    if (sku) q = sku + (L.length ? '' : ' (NO ENCONTRADO)');
     modal(`<h2>🔎 ${esc(up(q))}</h2>${L.length ? `<div class="alpha-pll-list">${L.map(({ p }) => `<div class="alpha-pll-r"><span>${esc(up(p.name))}<small>${esc(p.sku)} · ${esc([...(placed[C.zeroKey(p.sku)] || [])].join(', ') || 'SIN MUEBLE')}</small></span><b>${Number(p.floor || 0) + Number(p.warehouse || 0)} PZ<small>PISO ${Number(p.floor || 0)} · BODEGA ${Number(p.warehouse || 0)}</small></b></div>`).join('')}</div>` : '<div class="notice">NO ENCONTRÉ ARTÍCULOS CON ESAS PALABRAS.</div>'}
       <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>`);
   }
@@ -5020,7 +5053,7 @@ const Alpha = (function () {
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs,
-    fillAll, goNext, stopNext, celebClose, animSet, _celebMueble: celebrateMueble, _celebAll: celebrateAll, avatarPick, avatarSave, catMore, exportUnplaced, bajaUnplaced, trLoad, trClear, _trParse: trParse, _toUnit: toUnit, porLlegar, trArrived, auditOpen, auditExport, fModeOn, fModeOff, fPick, fApply, voice, voiceHelp, _voiceDo: voiceDo, _auditData: auditData, _trailerSync: trailerSync, _XL: XL, _catSvg: catSvg, kudosAsk, kudosGive, kudoOk, _personStats: personStats, _cycleStats: cycleStats, quickClose, quickFull, cgToggle, bfSet, purgeProducts, purgeLots, _readSwaps: readSwaps, _pendingByDept: pendingByDept, _posGoal: posGoal, _nextMueble: nextFor,
+    fillAll, goNext, stopNext, celebClose, animSet, _celebMueble: celebrateMueble, _celebAll: celebrateAll, avatarPick, avatarSave, catMore, exportUnplaced, bajaUnplaced, trLoad, trClear, _trParse: trParse, _toUnit: toUnit, porLlegar, trArrived, auditOpen, auditExport, fModeOn, fModeOff, fPick, fApply, voice, voiceHelp, _voiceDo: voiceDo, _vKey: vKey, _vSku: vSku, _auditData: auditData, _trailerSync: trailerSync, _XL: XL, _catSvg: catSvg, kudosAsk, kudosGive, kudoOk, _personStats: personStats, _cycleStats: cycleStats, quickClose, quickFull, cgToggle, bfSet, purgeProducts, purgeLots, _readSwaps: readSwaps, _pendingByDept: pendingByDept, _posGoal: posGoal, _nextMueble: nextFor,
     guideNext, guideDone, guideShow, guideResetAsk, guideReset, helpOpen, pickAgain, toStep3, grpOpen, backupNow, _G: G, _guideCheck: guideCheck, _home: homeHtml
   };
 })();
