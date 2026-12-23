@@ -660,3 +660,31 @@ body.alpha-qbar #countArea{padding-bottom:110px}
 .alpha-trailer.on{border:1.5px solid #2563eb;background:#eff5ff}
 .alpha-trailer-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
 .alpha-trailer .pill{background:#2563eb;color:#fff}
+.alpha-trailer-out{margin-top:8px}
+.alpha-trailer-out summary{cursor:pointer;font-weight:800;font-size:12px;color:#1e40af}
+.alpha-trailer-out ol{margin:6px 0 4px 18px;padding:0;font-size:12px;max-height:220px;overflow:auto}
+
+/* ===== ALPHA 1.8 ===== */
+.alpha-pll{display:flex;align-items:center;gap:12px;width:100%;border:1.5px solid #2563eb;background:#eff5ff;border-radius:16px;padding:12px 14px;margin:10px 0;text-align:left;cursor:pointer;font:inherit}
+.alpha-pll .ic{font-size:26px}.alpha-pll .tx{flex:1;display:flex;flex-direction:column;gap:2px}.alpha-pll .tx small{font-size:11px;color:#41506b;font-weight:700}
+.alpha-pll .go{font-weight:800;color:#1e40af;font-size:13px}
+.alpha-pll-q{width:100%;margin:10px 0;padding:10px 12px;border:1.5px solid #d6dbe1;border-radius:12px;font:inherit}
+.alpha-pll-list{max-height:52vh;overflow:auto;border:1px solid #eceef1;border-radius:12px}
+.alpha-pll-d{position:sticky;top:0;background:#f3f5f8;font-size:11px;font-weight:800;padding:6px 10px;color:#55606e;letter-spacing:.4px}
+.alpha-pll-r{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-top:1px solid #f0f1f3;font-size:12.5px}
+.alpha-pll-r span{display:flex;flex-direction:column}.alpha-pll-r small{font-size:10.5px;color:#7a838d;font-weight:600}
+.alpha-pll-r b{text-align:right;white-space:nowrap;display:flex;flex-direction:column}.alpha-pll-r.out span{color:#a35b00}
+.alpha-aud{width:100%;font-size:12px}.alpha-aud td small{display:block;font-size:10px;color:#7a838d}
+.layout-auto-pin.fsel{outline:3px solid #f97316!important;outline-offset:2px;background:rgba(249,115,22,.55)!important;color:#fff!important}
+.alpha-fmode{box-shadow:0 0 0 3px #f97316 inset;border-radius:10px}
+.alpha-fbtn{margin-left:6px}
+.alpha-fbar{position:fixed;left:10px;right:10px;bottom:12px;z-index:9990;background:#1f2937;color:#fff;border-radius:16px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.alpha-fbar b{font-size:12.5px}.alpha-fbar span{display:flex;gap:6px}
+.alpha-mic{position:fixed;left:12px;bottom:16px;z-index:9980;width:46px;height:46px;border-radius:50%;border:0;background:#1f2937;color:#fff;font-size:20px;opacity:.92;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer}
+.alpha-mic.on{background:#c8102e;animation:alphaPulse 1s infinite}
+@keyframes alphaPulse{0%{box-shadow:0 0 0 0 rgba(200,16,46,.5)}100%{box-shadow:0 0 0 18px rgba(200,16,46,0)}}
+.alpha-voice{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);z-index:9995;background:#111827;color:#fff;border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;gap:4px;align-items:center;max-width:90vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.alpha-voice span{font-size:11px;opacity:.75}
+.alpha-vh{display:grid;gap:10px;margin:10px 0}.alpha-vh div{display:flex;flex-direction:column;gap:3px}.alpha-vh b{font-size:12px;color:#c8102e}.alpha-vh span{font-size:12.5px}
+body:has(#alphaFBar) .alpha-mic{bottom:84px}
+.alpha-aud-x{color:#c2410c;font-size:16px}

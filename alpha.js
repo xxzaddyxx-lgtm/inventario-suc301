@@ -1,4 +1,4 @@
-/* ALPHA.JS · ALPHA 1.7.1 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
+/* ALPHA.JS · ALPHA 1.8 · No editar: se genera desde build/alpha_core.js + build/alpha.src.js */
 /* ALPHA CORE · Reglas compartidas entre el servidor (Apps Script) y la app (PWA).
  * build.py copia este archivo idéntico a apps-script/AlphaCore.gs y a pwa/alpha.js.
  * Sin acceso a pantalla ni a Sheets: solo cálculos a partir de los datos. */
@@ -389,7 +389,7 @@ const AlphaCore = (function () {
  * Cada función original se envuelve (se llama a la original y se agrega lo nuevo).
  * ===================================================================================== */
 const Alpha = (function () {
-  const LABEL = 'ALPHA 1.7.1';
+  const LABEL = 'ALPHA 1.8';
   const QR_PREFIX = 'SUC301-MUEBLE:';
   const C = AlphaCore;
   const st = {
@@ -1936,7 +1936,7 @@ const Alpha = (function () {
       const c = db.counts.find(x => x.id === id);
       if (!c) return;
       if (up(c.status) === 'COMPLETADO') return toast('ESTE CONTEO YA ESTÁ FINALIZADO.');
-      { const n = autoLeft(c); if (n && !confirm(`HAY ${n} PIÑA(S) EN AZUL SIN CONFIRMAR (LLENADAS CON "TODO COMPLETO").\n\n¿YA LAS REVISASTE Y FINALIZAR ASÍ?`)) return; if (n) { c.autoConfirmedAtFinish = n; Object.values(c.entries || {}).forEach(e => { if (e) delete e.auto; }); } }   // [ALPHA 1.6.2]
+      { const n = autoLeft(c); if (n && !confirm(`HAY ${n} CÍRCULO(S) EN AZUL SIN CONFIRMAR (LLENADAS CON "TODO COMPLETO").\n\n¿YA LAS REVISASTE Y FINALIZAR ASÍ?`)) return; if (n) { c.autoConfirmedAtFinish = n; Object.values(c.entries || {}).forEach(e => { if (e) delete e.auto; }); } }   // [ALPHA 1.6.2]
       const home = findLayoutAnyLot(c.layoutId);
       if (!home && !Object.keys(c.entries || {}).length) return toast('REGISTRA AL MENOS UNA POSICIÓN.');
       c.status = 'COMPLETADO'; c.closed = new Date().toISOString(); c.flow = 'inv';
@@ -2566,7 +2566,9 @@ const Alpha = (function () {
     const twc = area.querySelector('.tablewrap'); if (twc) twc.classList.add('alpha-cards');
     if (up(c.status) !== 'COMPLETADO' && !isSup()) {
       const n = autoLeft(c);
-      hold.insertAdjacentHTML('afterend', `<div class="alpha-fullbar"><button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.fillAll(${c.id})">✔ TODO COMPLETO</button><small>${n ? `<b class="alpha-qa-txt">${n} EN AZUL POR CONFIRMAR</b> · ` : ''}DEJA EL DEDO EN UNA PIÑA = PIÑA COMPLETA</small></div>`);
+      hold.insertAdjacentHTML('afterend', `<div class="alpha-fullbar"><button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.fillAll(${c.id})">✔ PIÑA COMPLETA</button>${isEval() ? `<button type="button" class="btn ${st.fmode === c.id ? '' : 'secondary'} alpha-fbtn" data-ro="ok" onclick="${st.fmode === c.id ? 'Alpha.fModeOff()' : `Alpha.fModeOn(${c.id})`}">⚠ ${st.fmode === c.id ? 'SALIR DE FALLAS' : 'FALLAS'}</button>` : ''}<small>${n ? `<b class="alpha-qa-txt">${n} EN AZUL POR CONFIRMAR</b> · ` : ''}PIÑA COMPLETA = TODOS LOS CÍRCULOS CON SU META · DEJA EL DEDO EN UN CÍRCULO = SOLO ESE</small></div>`);
+    }
+    if (st.fmode === c.id) { fr.classList.add('alpha-fmode'); setTimeout(fBar, 0);
     }
   }
   window.addEventListener('resize', () => document.querySelectorAll('.alpha-zsc .layout-frame').forEach(fr => {
@@ -2943,8 +2945,16 @@ const Alpha = (function () {
   /* =========================== [ALPHA 1.7.1] TRAILER EN EL EXPORTE DE INVENTARIO =========================== */
   // Lo que llega en el trailer se SUMA SOLO EN EL EXCEL (columna TRAILER). No toca piso ni bodega de la app.
   const TR_KEY = 'suc301.alpha.trailer';
-  function trGet() { try { const t = JSON.parse(localStorage.getItem(TR_KEY) || 'null'); return t && t.items ? t : null; } catch (e) { return null; } }
-  function trSet(t) { try { if (t) localStorage.setItem(TR_KEY, JSON.stringify(t)); else localStorage.removeItem(TR_KEY); } catch (e) { /* */ } }
+  // [1.8] El tráiler vive en el servidor (todos lo ven en POR LLEGAR); aquí queda una copia por si no hay internet.
+  function trGet() {
+    if (st.trailer !== undefined) return st.trailer && st.trailer.items && Object.keys(st.trailer.items).length ? st.trailer : null;
+    try { const t = JSON.parse(localStorage.getItem(TR_KEY) || 'null'); return t && t.items ? t : null; } catch (e) { return null; }
+  }
+  async function trSet(t) {
+    if (!t) { await call('trailer', { op: 'clear' }); st.trailer = null; trCache(); return; }
+    const r = await call('trailer', { op: 'set', items: t.items, files: t.files || [] });
+    st.trailer = r.current; trCache();
+  }
   /** [1.7.1] Artículos que se registran por BULTO / CAJA / PAQUETE (instrucciones de registro). Clave = primeros 4 dígitos del SKU. */
   const BULTOS = { '0953': ['BULTO', 5], '2110': ['PAQUETE', 50], '2116': ['PAQUETE', 20], '2401': ['BULTO', 10], '2410': ['BULTO', 2], '2613': ['PAQUETE', 10],
     '2710': ['BULTO', 4], '2711': ['BULTO', 10], '2712': ['BULTO', 3], '3219': ['BULTO', 5], '4413': ['CAJA', 2], '4415': ['CAJA', 2], '4416': ['CAJA', 2],
@@ -2952,7 +2962,8 @@ const Alpha = (function () {
   function bultoOf(sku) { const m = String(sku || '').trim().match(/^\d+/); if (!m) return null; const k = m[0].padStart(4, '0').slice(0, 4); return BULTOS[k] || null; }
   /** Piezas -> unidad de registro. Decimales SIEMPRE hacia arriba (3.5 -> 4). */
   function toUnit(sku, pz) { const b = bultoOf(sku); return b ? { u: b[0], f: b[1], q: Math.ceil(Number(pz || 0) / b[1]) } : { u: 'PIEZA', f: 1, q: Number(pz || 0) }; }
-  const nName = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+  // Nombre para empatar: sin acentos, sin espacios ni signos ("MANTA CRUDA 1.20" = "MANTA CRUDA 120"), y sin la palabra COLOR.
+  const nName = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\bCOLOR\b/g, ' ').replace(/[^A-Z0-9]+/g, '');
   /** Lee el Excel/CSV del trailer. Sirve con SKU o, si no trae SKU (como el de CEDIS), con el NOMBRE del artículo. */
   function trParse(rows) {
     const norm = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2992,17 +3003,18 @@ const Alpha = (function () {
       input.value = '';
       if (!r) return toast('NO ENCONTRÉ LAS COLUMNAS. EL ARCHIVO DEL TRAILER NECESITA SKU O NOMBRE DEL ARTÍCULO, Y CANTIDAD.');
       if (!Object.keys(r.items).length) return toast('EL ARCHIVO NO TRAE CANTIDADES.');
+      if (!online('PARA CARGAR EL TRÁILER SE NECESITA INTERNET (LO VEN TODOS EN POR LLEGAR).')) return;
       const old = trGet();
       let t = { files: [], items: {}, at: new Date().toISOString() };
       if (old && confirm(`YA HAY UN TRAILER CARGADO (${old.files.join(', ')}).\n\nACEPTAR = SUMAR ESTE ARCHIVO AL MISMO TRAILER (VARIAS HOJAS).\nCANCELAR = REEMPLAZARLO POR ESTE.`)) t = old;
       Object.entries(r.items).forEach(([k, x]) => { if (t.items[k]) t.items[k].qty += x.qty; else t.items[k] = x; });
-      t.files = t.files.concat(up(f.name)); trSet(t);
+      t = { files: (t.files || []).concat(up(f.name)), items: t.items }; await trSet(t);
       const pcs = Object.values(r.items).reduce((a, x) => a + x.qty, 0), out = Object.keys(r.items).filter(k => k.startsWith('N:')).length;
       db.moves.push({ id: Date.now(), type: 'TRAILER CARGADO (SOLO EXPORTE)', detail: `${up(f.name)} · ${r.lines} RENGLONES · ${pcs} PZAS${out ? ` · ${out} SIN ENCONTRAR` : ''}`, at: new Date().toISOString(), user: up(db.user) });
       save(); render(); toast(`TRAILER LISTO: ${r.lines} RENGLONES${out ? ` · ${out} NO ESTÁN EN EL CATÁLOGO` : ''}.`);
     } catch (e) { toast('NO SE PUDO LEER EL ARCHIVO: ' + up(e.message || '')); }
   }
-  function trClear() { if (!confirm('¿QUITAR EL TRAILER? EL EXCEL VOLVERÁ A SALIR SOLO CON LO CONTADO.')) return; trSet(null); render(); toast('TRAILER QUITADO.'); }
+  async function trClear() { if (!confirm('¿QUITAR EL TRÁILER (SE CARGÓ POR ERROR)? NO SE GUARDA EN LA AUDITORÍA.\n\nSI YA LLEGÓ, MEJOR USA "YA LLEGÓ".')) return; try { await trSet(null); render(); toast('TRÁILER QUITADO.'); } catch (e) { toast(up(e.message || 'NO SE PUDO.')); } }
   function trSummary(t) {
     const v = Object.entries(t.items), out = v.filter(([k]) => k.startsWith('N:'));
     return { skus: v.length, pcs: v.reduce((a, [, x]) => a + x.qty, 0), out };
@@ -3011,37 +3023,369 @@ const Alpha = (function () {
     if (page !== 'reports' || !['stock', 'intelisis'].includes(reportTab)) return;
     const acts = [...document.querySelectorAll('#view .actions')].find(a => a.querySelector('button[onclick^="exportReport"]'));
     if (!acts || document.getElementById('alphaTrailer')) return;
-    const t = trGet(), S = t && trSummary(t);
+    const t = trGet(), S = t && trSummary(t), A = isAdm() ? auditData() : null;
+    const outs = t && S.out.length ? ` <b>${S.out.length} ${S.out.length === 1 ? 'ARTÍCULO NO ESTÁ' : 'ARTÍCULOS NO ESTÁN'} EN EL CATÁLOGO</b>: ${S.out.length === 1 ? 'VA' : 'VAN'} EN OTRA HOJA DEL EXCEL.` : '';
     acts.insertAdjacentHTML('afterend', `<div id="alphaTrailer" class="alpha-trailer ${t ? 'on' : ''}">
-      <div class="alpha-trailer-h">🚚 <b>TRAILER</b> ${t ? `<span class="pill">${S.skus} ARTÍCULOS · ${S.pcs.toLocaleString('es-MX')} PZAS</span>` : '<span class="muted">¿LLEGÓ TRAILER DURANTE EL CHECKLIST?</span>'}</div>
-      ${t ? `<div class="muted">${esc(t.files.join(' + '))} · CARGADO ${esc(fmtDay(t.at))}. EL EXCEL SALE CON <b>TRAILER</b>, <b>TOTAL + TRAILER</b> Y LA <b>CANTIDAD A CAPTURAR</b> (BULTO/CAJA/PAQUETE HACIA ARRIBA).${S.out.length ? ` <b>${S.out.length} ${S.out.length === 1 ? "ARTÍCULO NO ESTÁ" : "ARTÍCULOS NO ESTÁN"} EN EL CATÁLOGO</b>: ${S.out.length === 1 ? "VA" : "VAN"} AL FINAL DEL EXCEL.` : ''} NO SE TOCA PISO NI BODEGA.</div>`
-        : '<div class="muted">CARGA EL EXCEL DEL TRAILER (EL DE CEDIS TAL CUAL: ARTÍCULO, NOMBRE, CANTIDAD, UNIDAD). SE SUMA SOLO EN EL EXCEL QUE EXPORTAS; NO CAMBIA PISO NI BODEGA. LOS ARTÍCULOS DE BULTO/CAJA/PAQUETE SALEN YA CONVERTIDOS.</div>'}
-      <div class="actions" style="margin-top:8px"><label class="btn small ${t ? 'secondary' : ''}" style="cursor:pointer">${t ? 'AGREGAR OTRO ARCHIVO' : 'CARGAR ARCHIVO DEL TRAILER'}<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="Alpha.trLoad(this)"></label>${t ? '<button type="button" class="btn small danger" onclick="Alpha.trClear()">QUITAR TRAILER</button>' : ''}</div></div>`);
+      <div class="alpha-trailer-h">🚚 <b>TRÁILER · POR LLEGAR</b> ${t ? `<span class="pill">${S.skus} ARTÍCULOS · ${S.pcs.toLocaleString('es-MX')} PZ</span>` : '<span class="muted">¿VIENE UN TRÁILER?</span>'}</div>
+      ${t ? `<div class="muted">${esc((t.files || []).join(' + '))} · CARGADO ${esc(fmtDay(t.at))}. TODOS LO VEN EN <b>POR LLEGAR</b> (INICIO). EL EXCEL LO SUMA EN <b>TRÁILER (PZ)</b> Y <b>TOTAL + TRÁILER</b>, Y SUS RENGLONES SALEN EN AZUL.${outs} NO SE TOCA PISO NI BODEGA.</div>${S.out.length ? `<details class="alpha-trailer-out"><summary>VER CUÁLES NO SE ENCONTRARON (${S.out.length})</summary><ol>${S.out.map(([, x]) => `<li>${esc(x.name || x.sku)} <span class="muted">· ${x.qty} PZ</span></li>`).join('')}</ol><div class="muted">SI ALGUNO SÍ ESTÁ EN TU CATÁLOGO CON OTRO NOMBRE, AVÍSAME CUÁL.</div></details>` : ''}`
+        : '<div class="muted">CARGA EL EXCEL DEL TRÁILER (EL DE CEDIS TAL CUAL). TODOS LO VEN EN POR LLEGAR Y EL EXCEL DE EXISTENCIAS LO SUMA. CUANDO LLEGUE, TOCA <b>YA LLEGÓ</b>.</div>'}
+      ${isAdm() ? `<div class="actions" style="margin-top:8px"><label class="btn small ${t ? 'secondary' : ''}" style="cursor:pointer">${t ? 'AGREGAR OTRO ARCHIVO' : 'CARGAR ARCHIVO DEL TRÁILER'}<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="Alpha.trLoad(this)"></label>${t ? '<button type="button" class="btn small" onclick="Alpha.trArrived()">✔ YA LLEGÓ</button><button type="button" class="btn small secondary" onclick="Alpha.porLlegar()">VER LISTA</button><button type="button" class="btn small danger" onclick="Alpha.trClear()">QUITAR (ERROR)</button>' : ''}<button type="button" class="btn small secondary" onclick="Alpha.auditOpen()">📋 AUDITORÍA DE ENVÍOS${A && A.list.length ? ` (${A.list.length})` : ''}</button></div>` : ''}</div>`);
   }
-  // El EXPORTAR de Reportes (EXISTENCIAS / INTELISIS): convierte a BULTO/CAJA/PAQUETE y suma el trailer si hay.
+  // [1.8] cambiar de pantalla empieza arriba (y se recuerda la anterior para el comando de voz "atrás")
+  if (typeof go === 'function') {
+    const _go = go;
+    go = function (p) {
+      const prev = page; const r = _go.apply(this, arguments);
+      if (page !== prev) { if (st.nextT) { clearInterval(st.nextT); st.nextId = null; if (document.getElementById('alphaNextS')) close(); } st.prevPage = prev; try { window.scrollTo(0, 0); const mn = document.querySelector('.main'); if (mn) mn.scrollTop = 0; } catch (e) { /* */ } }
+      return r;
+    };
+  }
+  // [1.8] EXPORTAR de Reportes (EXISTENCIAS / INTELISIS) con formato fijo para la macro.
+  //  EXISTENCIAS: A DESCRIPCIÓN (inmovilizada) · B DEPTO · C LOTE · D CÓDIGO · E BODEGA · F PISO · G TOTAL CONTADO · H TRÁILER · I TOTAL + TRÁILER · J UNIDAD · K PZ POR UNIDAD · L CANTIDAD A CAPTURAR (amarillo) · M META
+  //  Las columnas del tráiler van SIEMPRE (en 0 si no hay) para que la cantidad caiga siempre en la misma columna. Renglones del tráiler en azul.
+  //  Lo del tráiler que no está en el catálogo va en OTRA HOJA.
   if (typeof exportReport === 'function') {
     const _exp = exportReport;
     exportReport = function (fmt) {
       if (!['stock', 'intelisis'].includes(reportTab)) return _exp(fmt);
       const t = trGet(), S = t && trSummary(t), stamp = new Date().toISOString().slice(0, 10), prods = getFilteredReportProducts();
       const tq = p => t ? ((t.items[C.zeroKey(p.sku)] || {}).qty || 0) : 0;
-      const filt = reportFilters.dept || reportFilters.lot || reportFilters.search;
-      const TR = t ? ['TRAILER (PZ)', 'TOTAL + TRAILER (PZ)'] : [];
       const ISQ = sku => Object.prototype.hasOwnProperty.call(db.intelisisStock || {}, sku);
-      let aoa;
+      let rows, widths, qc, inTr;
       if (reportTab === 'stock') {
-        aoa = [['DEPARTAMENTO', 'LOTE', 'DESCRIPCIÓN', 'CÓDIGO', 'BODEGA (PZ)', 'PISO (PZ)', 'TOTAL CONTADO (PZ)', ...TR, 'UNIDAD', 'PZ POR UNIDAD', 'CANTIDAD A CAPTURAR', 'META']]
-          .concat(prods.map(p => { const c = p.warehouse + p.floor, all = c + tq(p), u = toUnit(p.sku, all); return [p.dept, p.lot, p.name, p.sku, p.warehouse, p.floor, c, ...(t ? [tq(p), all] : []), u.u, u.f, u.q, p.goal]; }));
-        if (t && !filt) S.out.forEach(([, x]) => aoa.push(['NO EN CATÁLOGO', '', x.name, x.sku, 0, 0, 0, x.qty, x.qty, 'PIEZA', 1, x.qty, '']));
+        rows = [['DESCRIPCIÓN', 'DEPARTAMENTO', 'LOTE', 'CÓDIGO', 'BODEGA (PZ)', 'PISO (PZ)', 'TOTAL CONTADO (PZ)', 'TRÁILER (PZ)', 'TOTAL + TRÁILER (PZ)', 'UNIDAD', 'PZ POR UNIDAD', 'CANTIDAD A CAPTURAR', 'META']]
+          .concat(prods.map(p => { const c = p.warehouse + p.floor, tr = tq(p), u = toUnit(p.sku, c + tr); return [p.name, p.dept, p.lot, p.sku, p.warehouse, p.floor, c, tr, c + tr, u.u, u.f, u.q, p.goal]; }));
+        widths = [60, 16, 30, 16, 12, 12, 18, 12, 20, 11, 14, 20, 10]; qc = 11; inTr = r => r[7] > 0;
       } else {
-        aoa = [['DEPARTAMENTO', 'LOTE', 'SKU', 'DESCRIPCIÓN', 'FÍSICO CONTADO (PZ)', ...TR, 'UNIDAD', 'PZ POR UNIDAD', 'FÍSICO EN UNIDAD', 'TEÓRICO INTELISIS', 'DIFERENCIA']]
-          .concat(prods.map(p => { const c = p.floor + p.warehouse, all = c + tq(p), u = toUnit(p.sku, all), iq = ISQ(p.sku) ? Number(db.intelisisStock[p.sku] || 0) : u.q; return [p.dept, p.lot, p.sku, p.name, c, ...(t ? [tq(p), all] : []), u.u, u.f, u.q, iq, u.q - iq]; }));
-        if (t && !filt) S.out.forEach(([, x]) => aoa.push(['NO EN CATÁLOGO', '', x.sku, x.name, 0, x.qty, x.qty, 'PIEZA', 1, x.qty, '', '']));
+        rows = [['DESCRIPCIÓN', 'DEPARTAMENTO', 'LOTE', 'SKU', 'FÍSICO CONTADO (PZ)', 'TRÁILER (PZ)', 'FÍSICO + TRÁILER (PZ)', 'UNIDAD', 'PZ POR UNIDAD', 'FÍSICO EN UNIDAD', 'TEÓRICO INTELISIS', 'DIFERENCIA']]
+          .concat(prods.map(p => { const c = p.floor + p.warehouse, tr = tq(p), u = toUnit(p.sku, c + tr), iq = ISQ(p.sku) ? Number(db.intelisisStock[p.sku] || 0) : u.q; return [p.name, p.dept, p.lot, p.sku, c, tr, c + tr, u.u, u.f, u.q, iq, u.q - iq]; }));
+        widths = [60, 16, 30, 16, 18, 12, 20, 11, 14, 17, 17, 12]; qc = 9; inTr = r => r[5] > 0;
       }
       const name = `suc301_${reportTab}${t ? '_con_trailer' : ''}_${stamp}`;
-      if (fmt === 'xlsx') exportSheetOrCSV(name, (reportTab === 'stock' ? 'EXISTENCIAS' : 'INTELISIS') + (t ? ' + TRAILER' : ''), aoa);
-      else download(`${name}.csv`, csv(aoa));
+      if (fmt !== 'xlsx') return download(`${name}.csv`, csv(rows));
+      const sheets = [{ name: reportTab === 'stock' ? 'EXISTENCIAS' : 'INTELISIS', rows, widths, freezeCols: 1,
+        style: (r, c, row) => r === 0 ? (c === qc ? 4 : 1) : (c === qc ? 2 : (inTr(row) ? 3 : 0)) }];
+      if (t && S.out.length) sheets.push({ name: 'TRAILER NO EN CATALOGO', freezeCols: 1, widths: [52, 16, 12],
+        rows: [['DESCRIPCIÓN (COMO VIENE EN EL TRÁILER)', 'CLAVE', 'PIEZAS']].concat(S.out.map(([, x]) => [x.name, x.sku || '', x.qty])) });
+      try { XL.save(name, sheets); } catch (e) { console.warn(e); exportSheetOrCSV(name, sheets[0].name, rows); }
     };
+  }
+
+  /* =========================== [ALPHA 1.8] EXCEL CON FORMATO (sin librería): columna inmovilizada, medidas fijas, colores =========================== */
+  const XL = (() => {
+    const T = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; T[n] = c >>> 0; }
+    const crc = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    const enc = s => new TextEncoder().encode(s);
+    const XH = '<' + '?xml version="1.0" encoding="UTF-8" standalone="yes"?' + '>';   // partido: Apps Script no debe verlo como scriptlet
+    /** ZIP sin compresión (lo que necesita un .xlsx). */
+    function zip(files) {
+      const parts = [], cen = []; let off = 0;
+      const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+      files.forEach(f => {
+        const name = enc(f.name), data = enc(f.text), c = crc(data);
+        const head = [...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(c), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0)];
+        parts.push(new Uint8Array(head), name, data);
+        cen.push(new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(c), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), name);
+        off += head.length + name.length + data.length;
+      });
+      const cl = cen.reduce((a, x) => a + x.length, 0);
+      const end = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(cl), ...u32(off), ...u16(0)]);
+      const all = parts.concat(cen, [end]), out = new Uint8Array(all.reduce((a, x) => a + x.length, 0)); let p = 0;
+      all.forEach(x => { out.set(x, p); p += x.length; });
+      return out;
+    }
+    const x = v => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const col = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+    // estilos: 0 normal · 1 encabezado · 2 cantidad (amarillo pastel) · 3 renglón del tráiler (azul pastel) · 4 encabezado cantidad
+    const STYLES = `${XH}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts>
+<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="0"/></xf><xf numFmtId="0" fontId="1" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="0"/></xf><xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="0"/></xf><xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="0"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="0"/></xf></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    function sheetXml(sh) {
+      const W = sh.widths || [], rows = sh.rows || [], H = 15;
+      const pane = sh.freezeCols ? `<sheetViews><sheetView workbookViewId="0"><pane xSplit="${sh.freezeCols}" topLeftCell="${col(sh.freezeCols)}1" activePane="topRight" state="frozen"/><selection pane="topRight"/></sheetView></sheetViews>` : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+      const cols = rows[0] ? `<cols>${rows[0].map((_, i) => `<col min="${i + 1}" max="${i + 1}" width="${W[i] || 14}" customWidth="1"/>`).join('')}</cols>` : '';
+      const body = rows.map((r, ri) => `<row r="${ri + 1}" ht="${H}" customHeight="1">${r.map((v, ci) => {
+        const ref = col(ci) + (ri + 1), s = sh.style ? sh.style(ri, ci, r) : (ri === 0 ? 1 : 0), sa = s ? ` s="${s}"` : '';
+        if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}"${sa}><v>${v}</v></c>`;
+        if (v === '' || v == null) return s ? `<c r="${ref}"${sa}/>` : '';
+        return `<c r="${ref}"${sa} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+      }).join('')}</row>`).join('');
+      return `${XH}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${pane}<sheetFormatPr defaultRowHeight="${H}" customHeight="1"/>${cols}<sheetData>${body}</sheetData></worksheet>`;
+    }
+    function build(sheets) {
+      const S = sheets.filter(s => s && s.rows && s.rows.length);
+      const nm = s => x(String(s.name || 'HOJA').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31));
+      const files = [
+        { name: '[Content_Types].xml', text: `${XH}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${S.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
+        { name: '_rels/.rels', text: `${XH}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+        { name: 'xl/workbook.xml', text: `${XH}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${S.map((s, i) => `<sheet name="${nm(s)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>` },
+        { name: 'xl/_rels/workbook.xml.rels', text: `${XH}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${S.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${S.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+        { name: 'xl/styles.xml', text: STYLES }
+      ].concat(S.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: sheetXml(s) })));
+      return zip(files);
+    }
+    function save(filename, sheets) {
+      window.__lastSheets = sheets;
+      const bytes = build(sheets); window.__lastXlsx = bytes;
+      const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename.endsWith('.xlsx') ? filename : filename + '.xlsx';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      toast('ARCHIVO EXCEL (.XLSX) DESCARGADO.');
+    }
+    return { save, build };
+  })();
+
+  /* =========================== [ALPHA 1.8] TRÁILER COMPARTIDO (POR LLEGAR) + HISTORIAL =========================== */
+  async function trailerSync(force) {
+    if (!navigator.onLine || !gUser() || document.getElementById('pwActual')) return;
+    if (!force && st.trAt && Date.now() - st.trAt < 120000) return;
+    st.trAt = Date.now();
+    try {
+      const r = await call('trailer', { op: 'get' });
+      const local = (() => { try { return JSON.parse(localStorage.getItem(TR_KEY) || 'null'); } catch (e) { return null; } })();
+      st.trHist = r.history || [];
+      if (!r.current && local && local.items && Object.keys(local.items).length && isAdm() && !local.synced) {
+        // tráiler cargado con la 1.7.1 (solo en este celular): se sube para que todos lo vean
+        const up2 = await call('trailer', { op: 'set', items: local.items, files: local.files || [] });
+        st.trailer = up2.current;
+      } else st.trailer = r.current;
+      const sig = JSON.stringify([st.trailer && st.trailer.id, st.trailer && Object.keys(st.trailer.items || {}).length, (st.trHist || []).length]);
+      trCache();
+      if (sig !== st.trSig) { const first = st.trSig === undefined; st.trSig = sig; if (!(first && !st.trailer && !(st.trHist || []).length) && ['dashboard', 'reports'].includes(page)) render(); }
+    } catch (e) { st.trAt = Date.now() - 60000; }
+  }
+  function trCache() { try { if (st.trailer) localStorage.setItem(TR_KEY, JSON.stringify(Object.assign({}, st.trailer, { synced: true }))); else localStorage.removeItem(TR_KEY); } catch (e) { /* */ } }
+  function trailerLeft() { const t = trGet(); return t ? Object.keys(t.items).length : 0; }
+  function porLlegarCard() {
+    const t = trGet(); if (!t) return '';
+    const S = trSummary(t);
+    return `<button type="button" class="alpha-pll" data-ro="ok" onclick="Alpha.porLlegar()"><span class="ic">🚚</span><span class="tx"><b>POR LLEGAR</b><small>${S.skus} ARTÍCULOS · ${S.pcs.toLocaleString('es-MX')} PZ · CARGADO ${esc(fmtDay(t.at))}</small></span><span class="go">VER ›</span></button>`;
+  }
+  function porLlegar(q) {
+    const t = trGet(); if (!t) return toast('NO HAY TRÁILER POR LLEGAR.');
+    const P = new Map((db.products || []).map(p => [C.zeroKey(p.sku), p]));
+    const qn = nName(q || '');
+    const L = Object.entries(t.items).map(([k, x]) => { const p = P.get(k); return { k, x, p, dept: p ? up(p.dept) : 'NO EN CATÁLOGO', name: up(p ? p.name : x.name) }; })
+      .filter(r => !qn || nName(r.name).includes(qn) || nName(r.x.sku).includes(qn))
+      .sort((a, b) => cmpAlpha(a.dept, b.dept) || cmpAlpha(a.name, b.name));
+    const S = trSummary(t);
+    let dep = '';
+    const rows = L.map(r => { const u = r.p ? toUnit(r.p.sku, r.x.qty) : { u: 'PIEZA', q: r.x.qty }; const h = r.dept !== dep ? `<div class="alpha-pll-d">${esc(dep = r.dept)}</div>` : '';
+      return h + `<div class="alpha-pll-r ${r.p ? '' : 'out'}"><span>${esc(r.name)}<small>${esc(r.x.sku || '')}</small></span><b>${r.x.qty} PZ${u.u !== 'PIEZA' ? `<small>${u.q} ${u.u}${u.q === 1 ? '' : 'S'}</small>` : ''}</b></div>`; }).join('');
+    modal(`<div id="alphaPll"><h2>🚚 POR LLEGAR</h2><div class="muted">${S.skus} ARTÍCULOS · ${S.pcs.toLocaleString('es-MX')} PZ · ${esc((t.files || []).join(' + '))} · CARGADO ${esc(fmtDay(t.at))}</div>
+      <input class="alpha-pll-q" data-ro="ok" placeholder="BUSCAR EN EL TRÁILER..." value="${esc(q || '')}" oninput="clearTimeout(window.__pllT);window.__pllT=setTimeout(()=>Alpha.porLlegar(this.value),300)">
+      <div class="alpha-pll-list">${rows || '<div class="muted">NADA CON ESE NOMBRE.</div>'}</div>
+      <div class="footnote">CUANDO LLEGUE, USTEDES DECIDEN QUÉ HACER CON CADA COSA (BODEGA, EMPATAR EN OTRO ROLLO O A PISO). LA APP NO SUMA NADA SOLA.</div>
+      <div class="actions">${isAdm() ? '<button type="button" class="btn" onclick="Alpha.trArrived()">✔ YA LLEGÓ</button>' : ''}<button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div></div>`);
+    if (q) { const i = document.querySelector('.alpha-pll-q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+  }
+  async function trArrived() {
+    if (!isAdm()) return;
+    const t = trGet(); if (!t) return toast('NO HAY TRÁILER POR LLEGAR.');
+    if (!confirm('¿YA LLEGÓ EL TRÁILER?\n\nSE QUITA DE "POR LLEGAR" Y SE GUARDA PARA LA AUDITORÍA DE ENVÍOS.\nLA APP NO SUMA NADA A PISO NI BODEGA: USTEDES LO ACOMODAN.\n\nSI TODAVÍA VAS A EXPORTAR EL INVENTARIO CON EL TRÁILER, HAZLO ANTES.')) return;
+    if (!online('PARA MARCAR QUE LLEGÓ SE NECESITA INTERNET.')) return;
+    const P = new Map((db.products || []).map(p => [C.zeroKey(p.sku), p])), snap = {}, goal = {};
+    Object.keys(t.items).forEach(k => { const p = P.get(k); if (p) { snap[k] = Number(p.floor || 0) + Number(p.warehouse || 0); goal[k] = Number(p.goal || 0); } });
+    try {
+      const r = await call('trailer', { op: 'arrived', snap, goal });
+      st.trailer = null; trCache(); if (r.arrived) st.trHist = (st.trHist || []).concat(r.arrived);
+      db.moves.push({ id: Date.now(), type: 'TRÁILER LLEGÓ', detail: `${(t.files || []).join(' + ')} · ${Object.keys(t.items).length} ARTÍCULOS`, at: new Date().toISOString(), user: up(db.user) });
+      save(); close(); render(); toast('TRÁILER MARCADO COMO LLEGADO. QUEDA GUARDADO PARA LA AUDITORÍA.');
+    } catch (e) { toast(up(e.message || 'NO SE PUDO.')); }
+  }
+
+  /* =========================== [ALPHA 1.8] AUDITORÍA: LO QUE MANDAN DE MÁS (CONTRA EL SEMBRADO) =========================== */
+  function auditData() {
+    const P = new Map((db.products || []).map(p => [C.zeroKey(p.sku), p])), A = {}, det = [];
+    (st.trHist || []).slice().sort((a, b) => String(a.llego).localeCompare(String(b.llego))).forEach(h => {
+      Object.entries(h.items || {}).forEach(([k, x]) => {
+        if (k.startsWith('N:')) return;
+        const before = Number((h.snap || {})[k] || 0), g = Number((h.goal || {})[k] || 0), q = Number(x.qty || 0);
+        const extra = Math.max(0, Math.min(q, before + q - g));
+        const p = P.get(k), a = A[k] = A[k] || { k, sku: p ? p.sku : x.sku, name: up(p ? p.name : x.name), dept: p ? up(p.dept) : '', lot: p ? up(p.lot) : '', n: 0, recv: 0, extra: 0, last: null };
+        a.n++; a.recv += q; a.extra += extra; a.last = { at: h.llego, before, q };
+        det.push({ at: h.llego, files: (h.files || []).join(' + '), sku: a.sku, name: a.name, dept: a.dept, before, goal: g, q, extra });
+      });
+    });
+    const list = Object.values(A).map(a => {
+      const p = P.get(a.k), stock = p ? Number(p.floor || 0) + Number(p.warehouse || 0) : 0, goal = p ? Number(p.goal || 0) : 0;
+      const out = a.last ? Math.max(0, a.last.before + a.last.q - stock) : 0;
+      return Object.assign(a, { stock, goal, over: Math.max(0, stock - goal), out });
+    }).filter(a => a.extra > 0).sort((a, b) => b.extra - a.extra || cmpAlpha(a.name, b.name));
+    return { list, det: det.filter(d => d.extra > 0), trailers: (st.trHist || []).length };
+  }
+  function auditOpen() {
+    const D = auditData();
+    modal(`<h2>📋 AUDITORÍA · ENVÍOS DE MÁS</h2>
+      <div class="muted">${D.trailers} TRÁILER(ES) MARCADOS COMO "YA LLEGÓ". "DE MÁS" = LO QUE LLEGÓ CUANDO EL ARTÍCULO YA ESTABA EN SU SEMBRADO O ARRIBA (EXISTENCIA AL LLEGAR + LO QUE LLEGÓ − SEMBRADO).</div>
+      ${D.list.length ? `<div class="alpha-pll-list">${D.list.slice(0, 300).map(a => `<div class="alpha-pll-r"><span>${esc(a.name)}<small>${esc(a.sku)} · SEMBRADO ${a.goal} · HOY ${a.stock} · LLEGÓ ${a.recv} (${a.n} TRÁILER${a.n === 1 ? '' : 'ES'})</small></span><b class="alpha-aud-x">+${a.extra}<small>DE MÁS</small></b></div>`).join('')}</div>
+        <div class="footnote">HOY = EXISTENCIA ACTUAL EN LA APP (PISO + BODEGA).</div>`
+        : '<div class="notice">TODAVÍA NO HAY ENVÍOS DE MÁS. SE LLENA SOLO CADA QUE MARCAS "YA LLEGÓ" EN UN TRÁILER.</div>'}
+      <div class="actions">${D.list.length ? '<button type="button" class="btn" onclick="Alpha.auditExport()">EXPORTAR EXCEL</button>' : ''}<button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>`);
+  }
+  function auditExport() {
+    const D = auditData(), stamp = new Date().toISOString().slice(0, 10);
+    XL.save(`suc301_auditoria_envios_de_mas_${stamp}`, [
+      { name: 'ENVIOS DE MAS', freezeCols: 1, widths: [46, 16, 14, 14, 12, 12, 12, 14, 12, 12],
+        rows: [['DESCRIPCIÓN', 'SKU', 'DEPARTAMENTO', 'LOTE', 'SEMBRADO', 'EXISTENCIA HOY', 'ARRIBA DEL SEMBRADO', 'TRÁILERES', 'LLEGÓ (PZ)', 'DE MÁS (PZ)']]
+          .concat(D.list.map(a => [a.name, a.sku, a.dept, a.lot, a.goal, a.stock, a.over, a.n, a.recv, a.extra])),
+        style: (r, c) => r === 0 ? (c === 9 ? 4 : 1) : (c === 9 ? 2 : 0) },
+      { name: 'DETALLE POR TRAILER', freezeCols: 1, widths: [46, 16, 14, 12, 24, 14, 12, 12, 12],
+        rows: [['DESCRIPCIÓN', 'SKU', 'DEPARTAMENTO', 'FECHA LLEGADA', 'ARCHIVO', 'EXISTENCIA AL LLEGAR', 'SEMBRADO', 'LLEGÓ (PZ)', 'DE MÁS (PZ)']]
+          .concat(D.det.map(d => [d.name, d.sku, d.dept, fmtDay(d.at), d.files, d.before, d.goal, d.q, d.extra])),
+        style: (r, c) => r === 0 ? (c === 8 ? 4 : 1) : (c === 8 ? 2 : 0) }
+    ]);
+  }
+
+  /* =========================== [ALPHA 1.8] MODO FALLAS: seleccionar círculos y marcar la falla a todos =========================== */
+  function fModeOn(id) { if (!isEval()) return toast('SOLO EL ADMINISTRADOR O EL SUPERVISOR MARCAN FALLAS.'); st.fmode = id; st.fsel = []; drawCount(id); fBar(); toast('MODO FALLAS: TOCA LOS CÍRCULOS CON FALLA.'); }
+  function fModeOff() { const id = st.fmode; st.fmode = null; st.fsel = []; const b = document.getElementById('alphaFBar'); if (b) b.remove(); if (id) drawCount(id); }
+  function fBar() {
+    let b = document.getElementById('alphaFBar');
+    if (!st.fmode) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'alphaFBar'; b.className = 'alpha-fbar'; document.body.appendChild(b); }
+    const n = (st.fsel || []).length;
+    b.innerHTML = `<b>⚠ MODO FALLAS · ${n} SELECCIONADO${n === 1 ? '' : 'S'}</b><span><button type="button" class="btn small" data-ro="ok" ${n ? '' : 'disabled'} onclick="Alpha.fPick()">ESCOGER FALLA</button><button type="button" class="btn small secondary" data-ro="ok" onclick="Alpha.fModeOff()">LISTO</button></span>`;
+    const q = document.getElementById('alphaQuick'); if (q) q.style.display = 'none';
+  }
+  function fToggle(pos) {
+    const i = (st.fsel || []).indexOf(pos);
+    if (i >= 0) st.fsel.splice(i, 1); else st.fsel.push(pos);
+    document.querySelectorAll('.layout-auto-pin').forEach(b => { const pp = pinPos(b); if (pp && pp[0] === st.fmode) b.classList.toggle('fsel', st.fsel.includes(pp[1])); });
+    try { navigator.vibrate && navigator.vibrate(15); } catch (e) { /* */ }
+    fBar();
+  }
+  function fPick(pre) {
+    const c = db.counts.find(x => x.id === st.fmode); if (!c || !(st.fsel || []).length) return;
+    modal(`<h2>⚠ FALLA PARA ${st.fsel.length} CÍRCULO${st.fsel.length === 1 ? '' : 'S'}</h2><div class="muted">${esc(up(c.layoutName || ''))} · POSICIONES ${st.fsel.slice().sort((a, b) => a - b).join(', ')}</div>
+      <div class="alpha-fault-list">${cfg().faults.map(x => `<label class="alpha-fault-opt"><input type="checkbox" data-ro="ok" value="${esc(x)}" ${pre === x ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>
+      <div class="field"><label>NOTA (OPCIONAL, PARA TODOS)</label><input id="faultNote" data-ro="ok"></div>
+      <div class="actions"><button type="button" class="btn" onclick="Alpha.fApply()">GUARDAR EN LOS ${st.fsel.length}</button><button type="button" class="btn secondary" onclick="Alpha.close()">CANCELAR</button></div>`);
+  }
+  function fApply(list, note) {
+    const c = db.counts.find(x => x.id === st.fmode); if (!c) return;
+    list = list || [...document.querySelectorAll('#alphaModal .alpha-fault-opt input:checked')].map(x => x.value);
+    note = note != null ? note : up((document.getElementById('faultNote') || {}).value || '');
+    if (!list.length) return toast('MARCA AL MENOS UNA FALLA.');
+    const f = findLayout(c.layoutId); if (!f) return;
+    const cycle = cyc().current; let rep = 0;
+    st.fsel.forEach(pos => {
+      const it = (f.layout.items || []).find(x => Number(x.pos) === Number(pos)) || {}, prod = db.products.find(x => up(x.sku) === up(it.sku));
+      const prev = evs()[fKey(cycle, f.layout.id, pos)] || {}, merged = Array.from(new Set((prev.faults || []).concat(list)));
+      const r = repeatedOf(f.layout.id, pos, cycle, merged); if (r.length) rep++;
+      evs()[fKey(cycle, f.layout.id, pos)] = { photo: prev.photo || '', repeated: r, kind: 'falla', cycle, layoutId: String(f.layout.id), mueble: up(f.layout.name), dept: f.lot.dept, lot: f.lot.name, pos: Number(pos),
+        sku: up(it.sku || ''), name: up((prod && prod.name) || it.name || ''), faults: merged, note: note || prev.note || '', owner: f.layout.owner || '', ownerName: up(f.layout.ownerName || ''), by: up(db.user), at: new Date().toISOString() };
+    });
+    saveEv(); const n = st.fsel.length; st.fsel = []; close(); drawCount(c.id); fBar();
+    toast(`FALLA GUARDADA EN ${n} CÍRCULO${n === 1 ? '' : 'S'}${rep ? ` · ⟳ ${rep} REPETIDA(S)` : ''}.`);
+  }
+
+  /* =========================== [ALPHA 1.8] COMANDOS DE VOZ 🎤 =========================== */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const VOICE_HELP = [['NAVEGAR', ['"INICIO"', '"IR A CHECKLIST"', '"IR A BODEGA"', '"IR A INVENTARIO"', '"IR A REPORTES"', '"IR A AJUSTES"', '"ATRÁS"']],
+    ['CHECKLIST', ['"CONTAR BLANCOS" (UN DEPARTAMENTO)', '"CONTAR ULTRAMESA" (UN MUEBLE)', '"MIS MUEBLES"', '"SIGUIENTE MUEBLE"', '"PIÑA COMPLETA"', '"TERMINAR MUEBLE"', '"¿CUÁNTOS FALTAN?"']],
+    ['FALLAS', ['"MODO FALLAS"', '"FALLA PIEZAS POR EMPATAR" (A LOS CÍRCULOS SELECCIONADOS)', '"LISTO"']],
+    ['INVENTARIO', ['"INICIAR INVENTARIO"', '"AVANCE DEL INVENTARIO"']],
+    ['BUSCAR', ['"BUSCAR POLISEDA BLANCO"', '"¿DÓNDE ESTÁ POLISEDA BLANCO?"']],
+    ['TRÁILER', ['"¿QUÉ VIENE EN EL TRÁILER?"', '"YA LLEGÓ EL TRÁILER"']],
+    ['REPORTES', ['"EXPORTAR EXISTENCIAS"', '"AUDITORÍA" / "ENVÍOS DE MÁS"']],
+    ['AYUDA', ['"AYUDA" / "¿QUÉ PUEDO DECIR?"']]];
+  function voiceHelp(heard) {
+    modal(`<h2>🎤 ¿QUÉ PUEDO DECIR?</h2>${heard ? `<div class="notice alpha-warn">ESCUCHÉ: <b>"${esc(up(heard))}"</b> · NO LO ENTENDÍ. PRUEBA CON ALGUNO DE ESTOS:</div>` : '<div class="muted">TOCA 🎤 Y DI UNO DE ESTOS COMANDOS:</div>'}
+      <div class="alpha-vh">${VOICE_HELP.map(g => `<div><b>${g[0]}</b>${g[1].map(x => `<span>${esc(x)}</span>`).join('')}</div>`).join('')}</div>
+      <div class="actions"><button type="button" class="btn" onclick="Alpha.close();Alpha.voice()">🎤 HABLAR</button><button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>`);
+  }
+  function voiceBtn() {
+    if (!SR || db.loggedOut || !gUser() || document.getElementById('pwActual')) { const b0 = document.getElementById('alphaMic'); if (b0) b0.remove(); return; }
+    if (document.getElementById('alphaMic')) return;
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'alphaMic'; b.className = 'alpha-mic'; b.dataset.ro = 'ok'; b.title = 'COMANDOS DE VOZ'; b.textContent = '🎤';
+    b.onclick = () => voice(); document.body.appendChild(b);
+  }
+  function voice() {
+    if (!SR) return toast('ESTE CELULAR O NAVEGADOR NO TIENE RECONOCIMIENTO DE VOZ.');
+    if (st.rec) { try { st.rec.stop(); } catch (e) { /* */ } return; }
+    const r = new SR(); st.rec = r; r.lang = 'es-MX'; r.interimResults = true; r.maxAlternatives = 3; r.continuous = false;
+    const b = document.getElementById('alphaMic'); if (b) b.classList.add('on');
+    let ov = document.getElementById('alphaVoice'); if (!ov) { ov = document.createElement('div'); ov.id = 'alphaVoice'; ov.className = 'alpha-voice'; document.body.appendChild(ov); }
+    ov.innerHTML = '<b>🎤 ESCUCHANDO…</b><span>DI UN COMANDO, EJ. "CONTAR BLANCOS"</span>';
+    let done = false;
+    r.onresult = ev => {
+      const res = ev.results[ev.results.length - 1], txt = res[0].transcript;
+      ov.innerHTML = `<b>🎤 ${esc(up(txt))}</b>`;
+      if (res.isFinal && !done) { done = true; const alts = [...res].map(a => a.transcript); setTimeout(() => voiceDo(alts), 250); }
+    };
+    const end = () => { st.rec = null; if (b) b.classList.remove('on'); setTimeout(() => { const o = document.getElementById('alphaVoice'); if (o) o.remove(); }, done ? 900 : 200); };
+    r.onerror = ev => { end(); if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('DA PERMISO DE MICRÓFONO A LA APP PARA USAR LA VOZ.'); else if (ev.error !== 'no-speech' && ev.error !== 'aborted') toast('NO SE PUDO ESCUCHAR (' + up(ev.error) + ').'); };
+    r.onend = end;
+    try { r.start(); } catch (e) { end(); }
+  }
+  const vN = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  /** El mejor parecido entre lo que se dijo y una lista de nombres (palabras en común). */
+  function vBest(said, list, key) {
+    const w = vN(said).split(' ').filter(x => x.length > 1 && !['el', 'la', 'los', 'las', 'de', 'del', 'mueble', 'departamento', 'color'].includes(x));
+    if (!w.length) return null;
+    let best = null, bs = 0;
+    list.forEach(o => {
+      const n = vN(key(o)), nw = n.split(' ');
+      let s = 0; w.forEach(x => { if (nw.includes(x)) s += 2; else if (nw.some(y => y.startsWith(x) || x.startsWith(y))) s += 1; });
+      if (n === w.join(' ')) s += 5;
+      const sc = s / (w.length * 2) - nw.length * 0.01;
+      if (sc > bs) { bs = sc; best = o; }
+    });
+    return bs >= 0.5 ? best : null;
+  }
+  function curCount() { return db.counts.find(x => x.layoutId === selectedLayoutId && up(x.status) !== 'COMPLETADO'); }
+  function vSearch(q) {
+    const qn = nName(q); if (!qn) return voiceHelp(q);
+    const words = vN(q).split(' ').filter(x => x.length > 1);
+    const placed = {}; (db.lots || []).forEach(l => (l.layouts || []).forEach(ly => (ly.items || []).forEach(it => { (placed[C.zeroKey(it.sku)] = placed[C.zeroKey(it.sku)] || new Set()).add(up(ly.name)); })));
+    const L = (db.products || []).filter(p => p.active !== false).map(p => { const n = vN(p.name); return { p, s: words.filter(w => n.includes(w)).length }; }).filter(x => x.s === words.length).slice(0, 30);
+    modal(`<h2>🔎 ${esc(up(q))}</h2>${L.length ? `<div class="alpha-pll-list">${L.map(({ p }) => `<div class="alpha-pll-r"><span>${esc(up(p.name))}<small>${esc(p.sku)} · ${esc([...(placed[C.zeroKey(p.sku)] || [])].join(', ') || 'SIN MUEBLE')}</small></span><b>${Number(p.floor || 0) + Number(p.warehouse || 0)} PZ<small>PISO ${Number(p.floor || 0)} · BODEGA ${Number(p.warehouse || 0)}</small></b></div>`).join('')}</div>` : '<div class="notice">NO ENCONTRÉ ARTÍCULOS CON ESAS PALABRAS.</div>'}
+      <div class="actions"><button type="button" class="btn secondary" onclick="Alpha.close()">CERRAR</button></div>`);
+  }
+  function voiceDo(alts) {
+    const said = alts[0] || '', t = vN(said);
+    const has = re => alts.some(a => re.test(vN(a)));
+    const goP = p => { close(); go(p); };
+    try {
+      if (has(/^(ayuda|que puedo decir|comandos)/)) return voiceHelp();
+      if (has(/(que viene|que trae).*(trailer|trailer|trailers|trayler|treiler)|^por llegar/)) return porLlegar();
+      if (has(/(ya )?llego el (trailer|trayler|treiler)/)) return trArrived();
+      if (has(/^(auditoria|envios de mas|envio de mas)/)) { if (page !== 'reports') go('reports'); return auditOpen(); }
+      if (has(/^exportar (las )?existencias/)) { close(); go('reports'); setReportTab('stock'); return setTimeout(() => exportReport('xlsx'), 200); }
+      if (has(/^(iniciar|abrir|empezar) (el )?inventario/)) return goP('inventory');
+      if (has(/^avance del inventario/)) { goP('inventory'); return; }
+      if (has(/^siguiente mueble/)) { close(); return nextMueble(); }
+      if (has(/^pina completa|^piña completa/)) { const c = curCount(); return c ? fillAll(c.id) : toast('PRIMERO ABRE UN MUEBLE EN EL CHECKLIST.'); }
+      if (has(/^(terminar|finalizar|cerrar) (el )?mueble|^finalizar$|^terminar$/)) { const c = curCount(); if (!c) return toast('NO HAY UN MUEBLE ABIERTO.'); if (confirm(`¿TERMINAR EL CONTEO DE ${up(c.layoutName || 'ESTE MUEBLE')}?`)) return finishCount(c.id); return; }
+      if (has(/^cuantos (muebles )?faltan/)) { const pr = progress(); return toast(`FALTAN ${pr.total - pr.n} DE ${pr.total} MUEBLES.${pr.next ? ' SIGUE: ' + pr.next.name : ''}`); }
+      if (has(/^modo (de )?fallas?/)) { const c = curCount(); return c ? fModeOn(c.id) : toast('PRIMERO ABRE UN MUEBLE EN EL CHECKLIST.'); }
+      if (has(/^listo$/)) { if (st.fmode) return fModeOff(); close(); return; }
+      const mf = t.match(/^falla (.+)/);
+      if (mf) { const fl = vBest(mf[1], cfg().faults, x => x); if (!fl) return voiceHelp(said); if (!st.fmode || !(st.fsel || []).length) return toast('PRIMERO DI "MODO FALLAS" Y TOCA LOS CÍRCULOS.'); return fApply([fl], ''); }
+      if (has(/^mis muebles/)) { const pr = progress(), mine = new Set(mineIds()); const m = pr.all.find(x => mine.has(x.id) && !pr.done[x.id]); return m ? countMueble(m.id) : toast('NO TIENES MUEBLES PENDIENTES.'); }
+      const mc = t.match(/^(contar|checar|abrir|abre|cuenta|empezar)( el| la| los)? (.+)/);
+      if (mc) {
+        const q = mc[3], pr = progress();
+        const depts = Array.from(new Set(pr.all.map(m => up(m.dept))));
+        const d = vBest(q, depts, x => x), m = vBest(q, pr.all, x => x.name);
+        if (d && (!m || vN(d) === vN(q) || vN(q).split(' ').length === 1)) { const x = pr.all.find(y => up(y.dept) === d && !pr.done[y.id]) || pr.all.find(y => up(y.dept) === d); if (x) { toast(`CONTAR ${d}: ${x.name}`); return countMueble(x.id); } }
+        if (m) return countMueble(m.id);
+        return voiceHelp(said);
+      }
+      const ms = t.match(/^(buscar|busca|donde esta|donde estan|donde hay) (.+)/);
+      if (ms) return vSearch(ms[2]);
+      const nav = [[/^(ir a |ve a |abrir |abre )?(inicio|principal)$/, 'dashboard'], [/^(ir a |ve a |abrir |abre )?(el )?checklist$/, 'checklist'], [/^(ir a |ve a |abrir |abre )?(la )?bodega$/, 'warehouse'],
+        [/^(ir a |ve a |abrir |abre )?(el )?inventario$/, 'inventory'], [/^(ir a |ve a |abrir |abre )?(los )?reportes$/, 'reports'], [/^(ir a |ve a |abrir |abre )?(los )?ajustes$/, 'admin'], [/^(ir a |ve a |abrir |abre )?(los )?resurtidos?$/, 'resupply']];
+      for (const [re, p] of nav) if (has(re)) return goP(p);
+      if (has(/^(atras|regresar|volver)$/)) { close(); return go(st.prevPage || 'dashboard'); }
+      voiceHelp(said);
+    } catch (e) { console.warn(e); toast('NO SE PUDO: ' + up(e.message || '')); }
   }
 
   /* =========================== [ALPHA 1.6.6] DADOS DE BAJA: filtrar y eliminar de verdad =========================== */
@@ -3246,17 +3590,19 @@ const Alpha = (function () {
       const pp = pinPos(b); if (!pp) return;
       const e = (c.entries || {})[pp[1]];
       b.classList.toggle('qa', !!(e && e.auto));
+      b.classList.toggle('fsel', st.fmode === pp[0] && (st.fsel || []).includes(pp[1]));
       let t = null, x0 = 0, y0 = 0;
       const stop = () => { if (t) { clearTimeout(t); t = null; } };
       b.addEventListener('pointerdown', ev => {
         if (ev.pointerType === 'mouse' && ev.button !== 0) return;
         x0 = ev.clientX; y0 = ev.clientY; stop();
+        if (st.fmode === pp[0]) return;   // [1.8] en modo fallas no hay círculo completo
         t = setTimeout(() => {
           t = null; b.dataset.lp = '1';
           const g = fillPos(pp[0], pp[1], false);
           try { navigator.vibrate && navigator.vibrate(40); } catch (e2) { /* */ }
           save(); drawCount(pp[0]);
-          toast(g ? `PIÑA COMPLETA: ${g} PZ (SU META).` : 'ESTA PIÑA NO TIENE META: CUÉNTALA A MANO.');
+          toast(g ? `CÍRCULO COMPLETO: ${g} PZ (SU META).` : 'ESTE CÍRCULO NO TIENE META: CUÉNTALO A MANO.');
         }, 550);
       });
       b.addEventListener('pointermove', ev => { if (t && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) stop(); });
@@ -3265,6 +3611,7 @@ const Alpha = (function () {
     });
     fr.addEventListener('click', ev => {
       const b = ev.target.closest && ev.target.closest('.layout-auto-pin'); if (!b) return;
+      { const p0 = pinPos(b); if (p0 && st.fmode === p0[0]) { ev.stopPropagation(); ev.preventDefault(); fToggle(p0[1]); return; } }   // [1.8] modo fallas: seleccionar
       if (b.dataset.lp) { delete b.dataset.lp; ev.stopPropagation(); ev.preventDefault(); return; }
       const pp = pinPos(b); if (!pp) return;
       const cc = db.counts.find(x => x.id === pp[0]), e = cc && cc.entries[pp[1]];
@@ -3277,11 +3624,13 @@ const Alpha = (function () {
     if (!c || up(c.status) === 'COMPLETADO') return;
     const ly = cntLayout(c); if (!ly) return;
     const todo = (ly.items || []).filter(it => !Number((c.entries[it.pos] || {}).qty));
-    if (!todo.length) return toast('TODAS LAS PIÑAS YA TIENEN CANTIDAD.');
-    if (!confirm(`¿LLENAR ${todo.length} PIÑA(S) QUE ESTÁN EN 0 CON SU META?\n\nQUEDAN EN AZUL "POR CONFIRMAR": TOCA CADA UNA AL REVISARLA. SI TIENE OTRA CANTIDAD, CORRÍGELA.`)) return;
-    let n = 0; todo.forEach(it => { if (fillPos(id, it.pos, true)) n++; });
+    if (!todo.length) return toast('TODOS LOS CÍRCULOS YA TIENEN CANTIDAD.');
+    // [1.8] PIÑA COMPLETA directo: sin preguntar y sin confirmar círculo por círculo.
+    let n = 0; todo.forEach(it => { if (fillPos(id, it.pos, false)) n++; });
+    Object.values(c.entries || {}).forEach(e => { if (e) delete e.auto; });
+    try { navigator.vibrate && navigator.vibrate(40); } catch (e) { /* */ }
     save(); drawCount(id);
-    toast(`${n} PIÑA(S) LLENADAS CON SU META. FALTA CONFIRMARLAS (AZUL).`);
+    toast(`PIÑA COMPLETA: ${n} CÍRCULO(S) CON SU META. SI ALGUNO TRAE OTRA CANTIDAD, CORRÍGELO.`);
   }
   function autoLeft(c) { return Object.values(c.entries || {}).filter(e => e && e.auto).length; }
   /** Siguiente mueble sin contar: primero los míos, luego el mismo lote, luego el mismo departamento. */
@@ -3295,7 +3644,7 @@ const Alpha = (function () {
     return pick(sameLot) || pick(sameDept.filter(m => mine.has(m.id))) || pick(sameDept) || null;
   }
   function offerNext(c) {
-    if (isSup()) return;
+    if (isSup() || page !== 'checklist') return;
     const m = nextFor(c);
     if (!m) { toast('CONTEO TERMINADO. YA NO HAY MUEBLES PENDIENTES EN ESTE DEPARTAMENTO 🎉'); return; }
     st.nextId = m.id; let s = 5;
@@ -3303,7 +3652,7 @@ const Alpha = (function () {
       <div class="actions"><button type="button" class="btn alpha-next-go" data-ro="ok" onclick="Alpha.goNext()">CONTAR AHORA (<span id="alphaNextS">${s}</span>)</button>
       <button type="button" class="btn secondary" data-ro="ok" onclick="Alpha.stopNext()">ESCOGER OTRO</button></div>`);
     clearInterval(st.nextT);
-    st.nextT = setInterval(() => { s--; const el = document.getElementById('alphaNextS'); if (!el) { clearInterval(st.nextT); return; } el.textContent = s; if (s <= 0) goNext(); }, 1000);
+    st.nextT = setInterval(() => { s--; const el = document.getElementById('alphaNextS'); if (!el || page !== 'checklist') { clearInterval(st.nextT); st.nextId = null; if (el) close(); return; } el.textContent = s; if (s <= 0) goNext(); }, 1000);
   }
   function goNext() { clearInterval(st.nextT); const id = st.nextId; st.nextId = null; if (id) countMueble(id); }
   function stopNext() { clearInterval(st.nextT); st.nextId = null; close(); st.pick = true; render(); }
@@ -3457,7 +3806,7 @@ const Alpha = (function () {
       if (can('resupply')) list.push(btn("go('resupply')", '🔔', 'MIS PENDIENTES', 'LO QUE HAY QUE BAJAR DE BODEGA', bring + orders, false, 'r'));
       if (can('inventory')) list.push(btn("go('inventory')", '📋', 'INVENTARIOS', 'CONTEOS DE INVENTARIO', 0));
     }
-    return h + list.join('') + myLevelCard() + '</div>';
+    return h + list.join('') + porLlegarCard() + myLevelCard() + '</div>';
   }
   function homeHead() {
     const u = me() || {}, name = String(u.fullName || db.user || '').trim().split(/\s+/)[0] || '';
@@ -3614,7 +3963,7 @@ const Alpha = (function () {
     try { trailerBox(); } catch (e) { console.warn(e); }
     try { groupAdmin(); } catch (e) { console.warn(e); }
     if (!db.loggedOut && Sync.hasSession && Sync.hasSession()) { if (!G.seen) guidesLoad(); else setTimeout(guideCheck, 300); }
-    if (!db.loggedOut && Sync.hasSession && Sync.hasSession()) { kudosLoad(); avatarsLoad(); try { avatarPaint(); } catch (e) { /* */ } if (page === 'dashboard') setTimeout(finalForOthers, 1200); }
+    if (!db.loggedOut && Sync.hasSession && Sync.hasSession()) { kudosLoad(); avatarsLoad(); trailerSync(); try { voiceBtn(); } catch (e) { /* */ } if (st.fmode && (page !== 'checklist' || !curCount() || curCount().id !== st.fmode)) { st.fmode = null; st.fsel = []; const fb = document.getElementById('alphaFBar'); if (fb) fb.remove(); }  try { avatarPaint(); } catch (e) { /* */ } if (page === 'dashboard') setTimeout(finalForOthers, 1200); }
   }
 
   function afterRender() {
@@ -4671,7 +5020,7 @@ const Alpha = (function () {
     setQkMode, camOpen, camClose, camQtyOk, camQtyCancel, _camRead: camRead, moveSelectors, mvSet,
     softRefresh, checklistSearchInput, _doSoft: doSoft, openGeneralFor, authorizeDept, genSet, _legacyOpen: legacyOpen, _openGeneral: openGeneral,
     _st: st, _askMotives: askMotives, _countDiffs: countDiffs,
-    fillAll, goNext, stopNext, celebClose, animSet, _celebMueble: celebrateMueble, _celebAll: celebrateAll, avatarPick, avatarSave, catMore, exportUnplaced, bajaUnplaced, trLoad, trClear, _trParse: trParse, _toUnit: toUnit, _catSvg: catSvg, kudosAsk, kudosGive, kudoOk, _personStats: personStats, _cycleStats: cycleStats, quickClose, quickFull, cgToggle, bfSet, purgeProducts, purgeLots, _readSwaps: readSwaps, _pendingByDept: pendingByDept, _posGoal: posGoal, _nextMueble: nextFor,
+    fillAll, goNext, stopNext, celebClose, animSet, _celebMueble: celebrateMueble, _celebAll: celebrateAll, avatarPick, avatarSave, catMore, exportUnplaced, bajaUnplaced, trLoad, trClear, _trParse: trParse, _toUnit: toUnit, porLlegar, trArrived, auditOpen, auditExport, fModeOn, fModeOff, fPick, fApply, voice, voiceHelp, _voiceDo: voiceDo, _auditData: auditData, _trailerSync: trailerSync, _XL: XL, _catSvg: catSvg, kudosAsk, kudosGive, kudoOk, _personStats: personStats, _cycleStats: cycleStats, quickClose, quickFull, cgToggle, bfSet, purgeProducts, purgeLots, _readSwaps: readSwaps, _pendingByDept: pendingByDept, _posGoal: posGoal, _nextMueble: nextFor,
     guideNext, guideDone, guideShow, guideResetAsk, guideReset, helpOpen, pickAgain, toStep3, grpOpen, backupNow, _G: G, _guideCheck: guideCheck, _home: homeHtml
   };
 })();
